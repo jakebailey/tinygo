@@ -7,12 +7,30 @@ func memCompareNop(x, y unsafe.Pointer, size uintptr) bool {
 }
 
 //go:nobounds
-func memCompareBytes(x, y unsafe.Pointer, size uintptr) bool {
-	for size > 0 {
-		size--
-		if *(*byte)(unsafe.Add(x, size)) != *(*byte)(unsafe.Add(y, size)) {
+func memCompareBytes(x, y unsafe.Pointer, n uintptr) bool {
+	if x == y {
+		return true
+	}
+	// Compare word-sized chunks when both pointers are aligned.
+	const wordSize = unsafe.Sizeof(uintptr(0))
+	if uintptr(x)%wordSize == 0 && uintptr(y)%wordSize == 0 {
+		for n >= wordSize {
+			if *(*uintptr)(x) != *(*uintptr)(y) {
+				return false
+			}
+			x = unsafe.Add(x, wordSize)
+			y = unsafe.Add(y, wordSize)
+			n -= wordSize
+		}
+	}
+	// Compare remaining bytes (or all bytes if unaligned).
+	for n > 0 {
+		if *(*uint8)(x) != *(*uint8)(y) {
 			return false
 		}
+		x = unsafe.Add(x, 1)
+		y = unsafe.Add(y, 1)
+		n--
 	}
 	return true
 }
