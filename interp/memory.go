@@ -544,7 +544,15 @@ func (mv *memoryView) store(v value, p pointerValue) bool {
 			obj = obj.clone()
 		}
 		buffer := obj.buffer.asRawValue(mv.r)
-		if !buffer.write(mv.r, p.offset(), v.asRawValue(mv.r)) {
+		raw := v.asRawValue(mv.r)
+		if writable {
+			// A partial load from this object may share the destination buffer.
+			raw.buf = append([]byte(nil), raw.buf...)
+			if len(raw.pointers) > 0 {
+				raw.pointers = append([]rawPointer(nil), raw.pointers...)
+			}
+		}
+		if !buffer.write(mv.r, p.offset(), raw) {
 			// The store writes some but not all bytes of a pointer.
 			return false
 		}
