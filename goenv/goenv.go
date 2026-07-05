@@ -26,6 +26,7 @@ var Keys = []string{
 	"GOROOT",
 	"GOPATH",
 	"GOCACHE",
+	"GOCACHEPROG",
 	"CGO_ENABLED",
 	"TINYGOROOT",
 }
@@ -55,9 +56,10 @@ var clangResourceDir string
 
 // Variables read from a `go env` command invocation.
 var goEnvVars struct {
-	GOPATH    string
-	GOROOT    string
-	GOVERSION string
+	GOPATH      string
+	GOROOT      string
+	GOVERSION   string
+	GOCACHEPROG string
 }
 
 var goEnvVarsOnce sync.Once
@@ -67,7 +69,7 @@ var goEnvVarsErr error // error returned from cmd.Run
 // time will update all environment variables in goEnvVars.
 func readGoEnvVars() error {
 	goEnvVarsOnce.Do(func() {
-		cmd := exec.Command("go", "env", "-json", "GOPATH", "GOROOT", "GOVERSION")
+		cmd := exec.Command("go", "env", "-json", "GOPATH", "GOROOT", "GOVERSION", "GOCACHEPROG")
 		output, err := cmd.Output()
 		if err != nil {
 			// Check for "command not found" error.
@@ -152,6 +154,12 @@ func Get(name string) string {
 			panic("could not find cache dir: " + err.Error())
 		}
 		return filepath.Join(dir, "tinygo")
+	case "GOCACHEPROG":
+		if prog, ok := os.LookupEnv("GOCACHEPROG"); ok {
+			return prog
+		}
+		readGoEnvVars()
+		return goEnvVars.GOCACHEPROG
 	case "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS":
 		return os.Getenv(name)
 	case "CGO_ENABLED":
