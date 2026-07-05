@@ -179,6 +179,7 @@ func Build(pkgName, outpath, tmpdir string, config *compileopts.Config) (result 
 	if err != nil {
 		return nil, err
 	}
+	buildCache.keepLocal = config.LinkerFlavor() == "darwin" && config.Debug() && !config.TrimPath()
 	defer func() {
 		if closeErr := buildCache.Close(); err == nil && closeErr != nil {
 			result = nil
