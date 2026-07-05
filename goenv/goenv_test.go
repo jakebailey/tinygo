@@ -40,3 +40,14 @@ func TestSplitFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestGetGoCacheProg(t *testing.T) {
+	t.Setenv("GOCACHEPROG", "my-cache-prog --flag")
+	if got := Get("GOCACHEPROG"); got != "my-cache-prog --flag" {
+		t.Fatalf("Get(GOCACHEPROG) = %q, want %q", got, "my-cache-prog --flag")
+	}
+	t.Setenv("GOCACHEPROG", "")
+	if got := Get("GOCACHEPROG"); got != "" {
+		t.Fatalf("Get(GOCACHEPROG) with empty env = %q, want empty string", got)
+	}
+}
