@@ -824,7 +824,7 @@ func expandLibraryCompileArgs(args []string, headerPath, dir string) []string {
 // output archive file, it is expected to be removed after use.
 // As a side effect, this call creates the library header files if they didn't
 // exist yet.
-func (l *Library) load(config *compileopts.Config, tmpdir string, input *libraryCacheInput) (jobs []*compileJob, abortLock func(), err error) {
+func (l *Library) load(cache *buildCache, config *compileopts.Config, tmpdir string, input *libraryCacheInput) (jobs []*compileJob, abortLock func(), err error) {
 	key := input.key()
 	if existingKey, ok := config.LibraryKeys[l.name]; ok {
 		if existingKey != key {
@@ -834,13 +834,11 @@ func (l *Library) load(config *compileopts.Config, tmpdir string, input *library
 		return nil, nil, fmt.Errorf("library cache key missing for %s", l.name)
 	}
 	outdir := config.LibraryPath(l.name)
-	archiveFilePath := filepath.Join(outdir, "lib.a")
-	crt1FilePath := filepath.Join(outdir, "crt1.o")
 
 	// Create a lock on the output (if supported).
 	// This is a bit messy, but avoids a deadlock because it is ordered consistently with other library loads within a build.
 	outname := filepath.Base(outdir)
-	unlock := lock(filepath.Join(goenv.Get("GOCACHE"), outname+".lock"))
+	unlock := lock(cache.Path(outname + ".lock"))
 	var ok bool
 	defer func() {
 		if !ok {
@@ -848,24 +846,35 @@ func (l *Library) load(config *compileopts.Config, tmpdir string, input *library
 		}
 	}()
 
-	// Try to fetch this library from the cache.
-	if _, err := os.Stat(archiveFilePath); err == nil {
-		if l.crt1Source == "" {
-			return []*compileJob{dummyCompileJob(archiveFilePath)}, func() {}, nil
-		}
-		if _, err := os.Stat(crt1FilePath); err == nil {
-			return []*compileJob{
-				dummyCompileJob(crt1FilePath),
-				dummyCompileJob(archiveFilePath),
-			}, func() {}, nil
-		}
-	}
-	// Cache miss, build it now.
-
 	headerPath := filepath.Join(outdir, "include")
 	if err := l.prepareHeaders(config.Triple(), outdir); err != nil {
 		return nil, nil, err
 	}
+
+	var crt1Job *compileJob
+	if l.crt1Source != "" {
+		path, ok, err := cache.Get("lib-crt1", outname)
+		if err != nil {
+			return nil, nil, err
+		}
+		if ok {
+			crt1Job = dummyCompileJob(path)
+		}
+	}
+
+	// Try to fetch this library from the cache.
+	archivePath, archiveOK, err := cache.Get("lib", outname)
+	if err != nil {
+		return nil, nil, err
+	}
+	if archiveOK && (l.crt1Source == "" || crt1Job != nil) {
+		if crt1Job != nil {
+			return []*compileJob{crt1Job, dummyCompileJob(archivePath)}, func() {}, nil
+		}
+		return []*compileJob{dummyCompileJob(archivePath)}, func() {}, nil
+	}
+
+	// Cache miss, build it now.
 
 	dir := filepath.Join(tmpdir, "build-lib-"+l.name)
 	err = os.Mkdir(dir, 0777)
@@ -884,98 +893,106 @@ func (l *Library) load(config *compileopts.Config, tmpdir string, input *library
 	// Create job to put all the object files in a single archive. This archive
 	// file is the (static) library file.
 	var objs []string
-	archiveJob := &compileJob{
-		description: "ar " + l.name + "/lib.a",
-		result:      filepath.Join(goenv.Get("GOCACHE"), outname, "lib.a"),
-		run: func(*compileJob) error {
-			defer once.Do(unlock)
+	var archiveJob *compileJob
+	if archiveOK {
+		archiveJob = dummyCompileJob(archivePath)
+	} else {
+		archiveJob = &compileJob{
+			description: "ar " + l.name + "/lib.a",
+			run: func(job *compileJob) error {
+				defer once.Do(unlock)
 
-			// Create an archive of all object files.
-			f, err := os.CreateTemp(outdir, "libc.a.tmp*")
-			if err != nil {
+				// Create an archive of all object files.
+				f, err := os.CreateTemp(outdir, "libc.a.tmp*")
+				if err != nil {
+					return err
+				}
+				tmpName := f.Name()
+				err = makeArchive(f, objs)
+				if err != nil {
+					f.Close()
+					os.Remove(tmpName)
+					return err
+				}
+				err = f.Close()
+				if err != nil {
+					os.Remove(tmpName)
+					return err
+				}
+				err = os.Chmod(tmpName, 0o644) // TempFile uses 0o600 by default
+				if err != nil {
+					os.Remove(tmpName)
+					return err
+				}
+				job.result, err = cache.Put("lib", outname, tmpName)
 				return err
-			}
-			tmpName := f.Name()
-			err = makeArchive(f, objs)
-			if err != nil {
-				f.Close()
-				os.Remove(tmpName)
-				return err
-			}
-			err = f.Close()
-			if err != nil {
-				os.Remove(tmpName)
-				return err
-			}
-			err = os.Chmod(tmpName, 0o644) // TempFile uses 0o600 by default
-			if err != nil {
-				os.Remove(tmpName)
-				return err
-			}
-			// Store this archive in the cache.
-			return robustRename(tmpName, archiveFilePath)
-		},
+			},
+		}
 	}
 
 	sourceDir := input.sourceDir()
 
 	// Create jobs to compile all sources. These jobs are depended upon by the
 	// archive job above, so must be run first.
-	type sourceGroup struct {
-		flags []string   // extra flags for these files
-		files [][]string // -o, object path, source path
-	}
-	var groups []sourceGroup
-	groupSize := compileGroupSize(len(input.Sources), cap(config.Options.Semaphore))
-	for _, source := range input.Sources {
-		// Strip leading "../" parts off the path.
-		cleanpath := source.Path
-		for strings.HasPrefix(cleanpath, "../") {
-			cleanpath = cleanpath[3:]
+	if !archiveOK {
+		type sourceGroup struct {
+			flags []string   // extra flags for these files
+			files [][]string // -o, object path, source path
 		}
-		srcpath := filepath.Join(sourceDir, filepath.FromSlash(source.Path))
-		objpath := filepath.Join(dir, filepath.FromSlash(cleanpath)+".o")
-		os.MkdirAll(filepath.Dir(objpath), 0o777)
-		objs = append(objs, objpath)
+		var groups []sourceGroup
+		groupSize := compileGroupSize(len(input.Sources), cap(config.Options.Semaphore))
+		for _, source := range input.Sources {
+			// Strip leading "../" parts off the path.
+			cleanpath := source.Path
+			for strings.HasPrefix(cleanpath, "../") {
+				cleanpath = cleanpath[3:]
+			}
+			srcpath := filepath.Join(sourceDir, filepath.FromSlash(source.Path))
+			objpath := filepath.Join(dir, filepath.FromSlash(cleanpath)+".o")
+			os.MkdirAll(filepath.Dir(objpath), 0o777)
+			objs = append(objs, objpath)
 
-		flags := source.cflags()
-		if n := len(groups); n == 0 || len(groups[n-1].files) == groupSize || !slices.Equal(groups[n-1].flags, flags) {
-			groups = append(groups, sourceGroup{flags: flags})
+			flags := source.cflags()
+			if n := len(groups); n == 0 || len(groups[n-1].files) == groupSize || !slices.Equal(groups[n-1].flags, flags) {
+				groups = append(groups, sourceGroup{flags: flags})
+			}
+			group := &groups[len(groups)-1]
+			group.files = append(group.files, []string{"-o", objpath, srcpath})
 		}
-		group := &groups[len(groups)-1]
-		group.files = append(group.files, []string{"-o", objpath, srcpath})
-	}
-	for _, group := range groups {
-		name := group.files[0][2]
-		if len(group.files) > 1 {
-			name = l.name
-		}
-		archiveJob.dependencies = append(archiveJob.dependencies, &compileJob{
-			description: "compile " + name,
-			run: func(*compileJob) error {
-				compileArgs := slices.Concat(args, group.flags)
-				if config.Options.PrintCommands != nil {
-					for _, file := range group.files {
-						config.Options.PrintCommands("clang", slices.Concat(compileArgs, file)...)
+		for _, group := range groups {
+			name := group.files[0][2]
+			if len(group.files) > 1 {
+				name = l.name
+			}
+			archiveJob.dependencies = append(archiveJob.dependencies, &compileJob{
+				description: "compile " + name,
+				run: func(*compileJob) error {
+					compileArgs := slices.Concat(args, group.flags)
+					if config.Options.PrintCommands != nil {
+						for _, file := range group.files {
+							config.Options.PrintCommands("clang", slices.Concat(compileArgs, file)...)
+						}
 					}
-				}
-				err := runCCompiler(append(compileArgs, slices.Concat(group.files...)...)...)
-				if err != nil {
-					return &commandError{"failed to build", name, err}
-				}
-				return nil
-			},
-		})
+					err := runCCompiler(append(compileArgs, slices.Concat(group.files...)...)...)
+					if err != nil {
+						return &commandError{"failed to build", name, err}
+					}
+					return nil
+				},
+			})
+		}
 	}
 
 	// Create crt1.o job, if needed.
-	var crt1Job *compileJob
-	if l.crt1Source != "" {
+	if l.crt1Source != "" && crt1Job == nil {
+		releaseLock := archiveOK
 		srcpath := filepath.Join(sourceDir, l.crt1Source)
 		crt1Job = &compileJob{
 			description: "compile " + srcpath,
-			result:      crt1FilePath,
-			run: func(*compileJob) error {
+			run: func(job *compileJob) error {
+				if releaseLock {
+					defer once.Do(unlock)
+				}
 				var compileArgs []string
 				compileArgs = append(compileArgs, args...)
 				tmpfile, err := os.CreateTemp(outdir, "crt1.o.tmp*")
@@ -993,10 +1010,16 @@ func (l *Library) load(config *compileopts.Config, tmpdir string, input *library
 					os.Remove(tmpName)
 					return &commandError{"failed to build", srcpath, err}
 				}
-				return os.Rename(tmpName, crt1FilePath)
+				job.result, err = cache.Put("lib-crt1", outname, tmpName)
+				return err
 			},
 		}
-		archiveJob.dependencies = append(archiveJob.dependencies, crt1Job)
+		if !archiveOK {
+			archiveJob.dependencies = append(archiveJob.dependencies, crt1Job)
+		}
+	}
+
+	if crt1Job != nil {
 		jobs = append(jobs, crt1Job)
 	}
 	jobs = append(jobs, archiveJob)
