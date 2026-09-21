@@ -24,12 +24,20 @@ type state struct {
 	// When initializing the goroutine, the stackCanary constant is stored there.
 	// If the stack overflowed, the word will likely no longer equal stackCanary.
 	canaryPtr *uintptr
-
 	// stackEnd is the end of the stack buffer. Its last word holds the owner.
 	stackEnd uintptr
 
 	// running is set during Resume, when sp is stale.
 	running bool
+}
+
+// StackTop returns the highest address of the current goroutine stack,
+// or 0 when running on the system stack.
+func StackTop() uintptr {
+	if OnSystemStack() {
+		return 0
+	}
+	return Current().state.stackEnd
 }
 
 const hasReleasableStack = true
