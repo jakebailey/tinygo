@@ -195,6 +195,11 @@ func TestEscapeAnalysisAtOptZero(t *testing.T) {
 func TestBuild(t *testing.T) {
 	t.Parallel()
 
+	_, minor, err := goenv.GetGorootVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	tests := []string{
 		"aggregatestorage.go",
 		"alias.go",
@@ -365,6 +370,9 @@ func TestBuild(t *testing.T) {
 			for _, scheduler := range []string{"asyncify", "none"} {
 				scheduler := scheduler
 				tests := []string{"finalizerlarge.go", "finalizer.go", "cleanup/"}
+				if minor >= 24 {
+					tests = append(tests, "gcconformance/")
+				}
 				for _, name := range tests {
 					name := name
 					t.Run(gc+"/"+scheduler+"/"+name, func(t *testing.T) {
@@ -391,6 +399,9 @@ func TestBuild(t *testing.T) {
 		for _, gc := range []string{"boehm", "precise", "conservative"} {
 			gc := gc
 			tests := []string{"finalizerlarge.go", "finalizer.go", "cleanup/"}
+			if minor >= 24 {
+				tests = append(tests, "gcconformance/")
+			}
 			for _, name := range tests {
 				name := name
 				t.Run(gc+"/"+name, func(t *testing.T) {
@@ -431,6 +442,9 @@ func TestBuild(t *testing.T) {
 						options.Scheduler = "tasks"
 					}
 					runTest("cleanup/", options, t, nil, nil)
+					if minor >= 24 {
+						runTest("gcconformance/", options, t, nil, nil)
+					}
 				})
 			}
 		}
