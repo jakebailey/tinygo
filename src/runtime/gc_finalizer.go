@@ -6,6 +6,7 @@ package runtime
 // See https://pkg.go.dev/runtime#SetFinalizer for ordering and cycle semantics.
 
 import (
+	"internal/reflectlite"
 	"internal/task"
 	"unsafe"
 )
@@ -21,7 +22,8 @@ type finalizerEntry struct {
 	// fn is the finalizer func value. It is kept alive because the registered
 	// list (a package global) is a GC root, so the boxed closure and any
 	// captured state survive until the finalizer runs.
-	fn interface{}
+	fn  interface{}
+	typ *reflectlite.RawType
 }
 
 // Finalizer storage and runners are created lazily by registerFinalizer.
@@ -138,7 +140,7 @@ func assertFinalizerTable() {
 // is the only allocation and it happens here, on the caller, never during GC.
 // gcLock also serializes table access against scanFinalizers, which runs under
 // gcLock during a GC on another core/thread.
-func registerFinalizer(addr uintptr, fn interface{}) {
+func registerFinalizer(addr uintptr, typ *reflectlite.RawType, fn interface{}) {
 	enc := encodeFinalizerPtr(addr)
 
 	if fn == nil {
@@ -178,7 +180,7 @@ func registerFinalizer(addr uintptr, fn interface{}) {
 
 	// Allocate before taking gcLock because allocation also takes this lock.
 	// Release gcLock only when the bitmap must grow.
-	entry := &finalizerEntry{obj: enc, fn: fn}
+	entry := &finalizerEntry{obj: enc, fn: fn, typ: typ}
 	gcLock.Lock()
 	if shortfall := finalizerBitsShortfall(); shortfall != 0 {
 		gcLock.Unlock()
@@ -196,12 +198,7 @@ func registerFinalizer(addr uintptr, fn interface{}) {
 	// Always scan addresses that the bitmap does not cover.
 	for n := finalizers; (!tracked || finalizerBitGet(addr)) && n != nil; n = n.next {
 		if n.obj == enc {
-			// Replace the finalizer for an already-registered object, so it
-			// still runs only once (Go SetFinalizer replace semantics).
-			n.fn = fn
-			initFinalizerScheduler()
-			gcLock.Unlock()
-			return
+			runtimeFatal("runtime.SetFinalizer: finalizer already set")
 		}
 	}
 	entry.next = finalizers
@@ -453,7 +450,7 @@ func drainFinalizers() {
 	for {
 		n, objPtr := dequeueFinalizer()
 		if n != nil {
-			callFinalizer(objPtr, n.fn)
+			callFinalizer(objPtr, n.typ, n.fn)
 			continue
 		}
 		if fn, ok := dequeueCleanup(); ok {

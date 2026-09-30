@@ -44,6 +44,7 @@ type boehmFinalizer struct {
 	encBase   uintptr // bitwise-NOT base address so conservative scanning ignores it
 	offset    uintptr
 	fn        interface{}
+	typ       *reflectlite.RawType
 	cleanup   func()
 	ptr       unsafe.Pointer // keeps the object alive after Boehm dequeues its callback
 	isCleanup bool
@@ -261,21 +262,12 @@ func setHeapEnd(newHeapEnd uintptr) {
 }
 
 func SetFinalizer(obj interface{}, finalizer interface{}) {
-	value := reflectlite.ValueOf(obj)
-	if value.Kind() != reflectlite.Pointer {
-		runtimeFatal("runtime.SetFinalizer: first argument is not a pointer")
-	}
-	if finalizer != nil && reflectlite.ValueOf(finalizer).Kind() != reflectlite.Func {
-		runtimeFatal("runtime.SetFinalizer: second argument is not a function")
-	}
+	typ := checkFinalizer(obj, finalizer)
 	objPtr := (*_interface)(unsafe.Pointer(&obj)).value
-	if objPtr == nil {
-		return
-	}
 
 	var entry *boehmFinalizer
 	if finalizer != nil {
-		entry = &boehmFinalizer{fn: finalizer}
+		entry = &boehmFinalizer{fn: finalizer, typ: typ}
 	}
 	gcLock.Lock()
 	base := libgc_base(uintptr(objPtr))
@@ -283,7 +275,7 @@ func SetFinalizer(obj interface{}, finalizer interface{}) {
 		gcLock.Unlock()
 		return
 	}
-	if base != uintptr(objPtr) && !reflectlite.FinalizerAllowsInterior(value.RawType()) {
+	if base != uintptr(objPtr) && !reflectlite.FinalizerAllowsInterior(typ) {
 		runtimeFatal("runtime.SetFinalizer: pointer not at beginning of allocated block")
 	}
 	offset := uintptr(objPtr) - base
@@ -292,35 +284,15 @@ func SetFinalizer(obj interface{}, finalizer interface{}) {
 		runtimeFatal("gc: cannot register finalizer")
 	}
 	head := (*boehmFinalizer)(unsafe.Pointer(old))
-	replaced := false
-	for n := head; n != nil; n = n.next {
-		if n.isCleanup {
-			continue
-		}
-		if n.offset == offset {
-			if n.prev == nil {
-				head = n.next
-				if head != nil {
-					head.prev = nil
-				}
-			} else {
-				n.prev.next = n.next
-				if n.next != nil {
-					n.next.prev = n.prev
-				}
-			}
-			*n = boehmFinalizer{}
-			replaced = true
-			if entry == nil {
-				numFinalizers--
-				if finalizersSinceGC != 0 {
-					finalizersSinceGC--
-				}
-			}
-			break
-		}
-	}
 	if entry != nil {
+		for n := head; n != nil; n = n.next {
+			if n.isCleanup {
+				continue
+			}
+			if n.offset == offset {
+				runtimeFatal("runtime.SetFinalizer: finalizer already set")
+			}
+		}
 		entry.encBase = ^base
 		entry.offset = offset
 		entry.listed = true
@@ -328,15 +300,39 @@ func SetFinalizer(obj interface{}, finalizer interface{}) {
 		if head != nil {
 			head.prev = entry
 		}
-		if !replaced {
-			numFinalizers++
-			finalizersSinceGC++
+		numFinalizers++
+		finalizersSinceGC++
+	} else {
+		for n := head; n != nil; n = n.next {
+			if n.isCleanup {
+				continue
+			}
+			if n.offset == offset {
+				if n.prev == nil {
+					head = n.next
+					if head != nil {
+						head.prev = nil
+					}
+				} else {
+					n.prev.next = n.next
+					if n.next != nil {
+						n.next.prev = n.prev
+					}
+				}
+				*n = boehmFinalizer{}
+				numFinalizers--
+				if finalizersSinceGC != 0 {
+					finalizersSinceGC--
+				}
+				break
+			}
 		}
-	} else if head != nil {
-		if libgc_register_finalizer(base, uintptr(unsafe.Pointer(head))) == ^uintptr(0) {
-			runtimeFatal("gc: cannot register finalizer")
+		if head != nil {
+			if libgc_register_finalizer(base, uintptr(unsafe.Pointer(head))) == ^uintptr(0) {
+				runtimeFatal("gc: cannot register finalizer")
+			}
+			KeepAlive(head)
 		}
-		KeepAlive(head)
 	}
 	if entry != nil {
 		initFinalizerScheduler()
@@ -418,12 +414,13 @@ func drainFinalizers() {
 		gcLock.Lock()
 		n := finalizerPending
 		var ptr unsafe.Pointer
+		var typ *reflectlite.RawType
 		var fn interface{}
 		var cleanup func()
 		var isCleanup bool
 		if n != nil {
 			finalizerPending = n.next
-			ptr, fn, cleanup, isCleanup = n.ptr, n.fn, n.cleanup, n.isCleanup
+			ptr, typ, fn, cleanup, isCleanup = n.ptr, n.typ, n.fn, n.cleanup, n.isCleanup
 			*n = boehmFinalizer{}
 		}
 		gcLock.Unlock()
@@ -435,7 +432,7 @@ func drainFinalizers() {
 				cleanup()
 			}
 		} else {
-			callFinalizer(ptr, fn)
+			callFinalizer(ptr, typ, fn)
 		}
 	}
 	finalizerDraining = false
