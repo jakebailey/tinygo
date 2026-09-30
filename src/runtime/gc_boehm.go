@@ -39,19 +39,12 @@ var (
 )
 
 type boehmFinalizer struct {
-	prev      *boehmFinalizer
-	next      *boehmFinalizer
-	encBase   uintptr // bitwise-NOT base address so conservative scanning ignores it
-	offset    uintptr
-	fn        interface{}
-	typ       *reflectlite.RawType
-	cleanup   func()
-	ptr       unsafe.Pointer // keeps the object alive after Boehm dequeues its callback
-	isCleanup bool
-	listed    bool
+	next   *boehmFinalizer
+	offset uintptr
+	fn     interface{}
+	typ    *reflectlite.RawType
+	ptr    unsafe.Pointer // keeps the object alive after Boehm dequeues its callback
 }
-
-type cleanupEntry = boehmFinalizer
 
 var (
 	finalizerPending       *boehmFinalizer
@@ -60,6 +53,7 @@ var (
 	finalizerQueued        bool
 	finalizerDraining      bool
 	finalizerRunnerStarted bool
+	boehmLastGC            uintptr
 )
 
 func initHeap() {
@@ -286,38 +280,22 @@ func SetFinalizer(obj interface{}, finalizer interface{}) {
 	head := (*boehmFinalizer)(unsafe.Pointer(old))
 	if entry != nil {
 		for n := head; n != nil; n = n.next {
-			if n.isCleanup {
-				continue
-			}
 			if n.offset == offset {
 				runtimeFatal("runtime.SetFinalizer: finalizer already set")
 			}
 		}
-		entry.encBase = ^base
 		entry.offset = offset
-		entry.listed = true
 		entry.next = head
-		if head != nil {
-			head.prev = entry
-		}
 		numFinalizers++
 		finalizersSinceGC++
 	} else {
+		var prev *boehmFinalizer
 		for n := head; n != nil; n = n.next {
-			if n.isCleanup {
-				continue
-			}
 			if n.offset == offset {
-				if n.prev == nil {
+				if prev == nil {
 					head = n.next
-					if head != nil {
-						head.prev = nil
-					}
 				} else {
-					n.prev.next = n.next
-					if n.next != nil {
-						n.next.prev = n.prev
-					}
+					prev.next = n.next
 				}
 				*n = boehmFinalizer{}
 				numFinalizers--
@@ -326,6 +304,7 @@ func SetFinalizer(obj interface{}, finalizer interface{}) {
 				}
 				break
 			}
+			prev = n
 		}
 		if head != nil {
 			if libgc_register_finalizer(base, uintptr(unsafe.Pointer(head))) == ^uintptr(0) {
@@ -350,8 +329,6 @@ func SetFinalizer(obj interface{}, finalizer interface{}) {
 func boehmQueueFinalizer(obj unsafe.Pointer, data unsafe.Pointer) {
 	for n := (*boehmFinalizer)(data); n != nil; {
 		next := n.next
-		n.prev = nil
-		n.listed = false
 		numFinalizers--
 		n.ptr = unsafe.Add(obj, n.offset)
 		n.next = finalizerPending
@@ -368,13 +345,19 @@ func boehmInvokeFinalizers() bool {
 	}
 	queued := finalizerQueued
 	finalizerQueued = false
+	if numCleanups != 0 {
+		if cycle := libgc_get_gc_no(); cycle != boehmLastGC {
+			boehmLastGC = cycle
+			queued = scanCleanups() || queued
+		}
+	}
 	return queued
 }
 
 func finalizerPressureGC() bool {
 	gcLock.Lock()
-	trigger := finalizerGCTrigger(numFinalizers)
-	if trigger == 0 || finalizersSinceGC < trigger {
+	trigger := finalizerGCTrigger(numFinalizers + numCleanups)
+	if trigger == 0 || finalizersSinceGC+cleanupsSinceGC < trigger {
 		gcLock.Unlock()
 		return false
 	}
@@ -390,6 +373,7 @@ func finalizerPressureGC() bool {
 }
 
 func wakeFinalizer() {
+	wakeCleanup()
 	if hasScheduler || hasParallelism {
 		gcLock.Lock()
 		spawn := finalizerPending != nil && !finalizerRunnerStarted
@@ -413,27 +397,16 @@ func drainFinalizers() {
 	for {
 		gcLock.Lock()
 		n := finalizerPending
-		var ptr unsafe.Pointer
-		var typ *reflectlite.RawType
-		var fn interface{}
-		var cleanup func()
-		var isCleanup bool
 		if n != nil {
 			finalizerPending = n.next
-			ptr, typ, fn, cleanup, isCleanup = n.ptr, n.typ, n.fn, n.cleanup, n.isCleanup
-			*n = boehmFinalizer{}
 		}
 		gcLock.Unlock()
 		if n == nil {
 			break
 		}
-		if isCleanup {
-			if cleanup != nil {
-				cleanup()
-			}
-		} else {
-			callFinalizer(ptr, typ, fn)
-		}
+		ptr, typ, fn := n.ptr, n.typ, n.fn
+		*n = boehmFinalizer{}
+		callFinalizer(ptr, typ, fn)
 	}
 	finalizerDraining = false
 }
@@ -456,73 +429,6 @@ func libgc_register_finalizer(uintptr, uintptr) uintptr
 
 //export GC_general_register_disappearing_link
 func libgc_register_disappearing_link(unsafe.Pointer, uintptr) int32
-
-func registerCleanup(ptr unsafe.Pointer, fn func()) Cleanup {
-	entry := &boehmFinalizer{cleanup: fn, isCleanup: true}
-	gcLock.Lock()
-	base := libgc_base(uintptr(ptr))
-	if base == 0 {
-		gcLock.Unlock()
-		return Cleanup{}
-	}
-	old := libgc_register_finalizer(base, uintptr(unsafe.Pointer(entry)))
-	if old == ^uintptr(0) {
-		runtimeFatal("gc: cannot register cleanup")
-	}
-	head := (*boehmFinalizer)(unsafe.Pointer(old))
-	entry.encBase = ^base
-	entry.listed = true
-	entry.next = head
-	if head != nil {
-		head.prev = entry
-	}
-	numFinalizers++
-	finalizersSinceGC++
-	initFinalizerScheduler()
-	queued := boehmInvokeFinalizers()
-	gcResumeWorld()
-	gcLock.Unlock()
-	if queued {
-		wakeFinalizer()
-	}
-	KeepAlive(ptr)
-	return Cleanup{entry: entry}
-}
-
-func stopCleanup(entry *boehmFinalizer) {
-	gcLock.Lock()
-	queued := boehmInvokeFinalizers()
-	if entry.listed {
-		next := entry.next
-		if entry.prev != nil {
-			entry.prev.next = next
-			if next != nil {
-				next.prev = entry.prev
-			}
-		} else {
-			if next != nil {
-				next.prev = nil
-			}
-			if libgc_register_finalizer(^entry.encBase, uintptr(unsafe.Pointer(next))) == ^uintptr(0) {
-				runtimeFatal("gc: cannot unregister cleanup")
-			}
-			KeepAlive(next)
-		}
-		entry.prev = nil
-		entry.next = nil
-		entry.listed = false
-		numFinalizers--
-		if finalizersSinceGC != 0 {
-			finalizersSinceGC--
-		}
-	}
-	entry.cleanup = nil
-	gcResumeWorld()
-	gcLock.Unlock()
-	if queued {
-		wakeFinalizer()
-	}
-}
 
 func registerWeakHandle(h *weakHandle, ptr unsafe.Pointer) {
 	gcLock.Lock()

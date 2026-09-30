@@ -301,132 +301,6 @@ func scanFinalizers() {
 	}
 }
 
-type cleanupEntry struct {
-	prev   *cleanupEntry
-	next   *cleanupEntry
-	obj    uintptr
-	fn     func()
-	listed bool
-}
-
-var (
-	cleanups       *cleanupEntry
-	cleanupPending *cleanupEntry
-	numCleanups    uintptr
-)
-
-func assertCleanupTable() {
-	var count uintptr
-	var prev *cleanupEntry
-	for n := cleanups; n != nil; n = n.next {
-		if n.prev != prev || !n.listed {
-			runtimeFatal("gc: corrupt cleanup list")
-		}
-		count++
-		prev = n
-	}
-	if count != numCleanups {
-		runtimeFatal("gc: numCleanups does not match the cleanup table")
-	}
-}
-
-func registerCleanup(ptr unsafe.Pointer, fn func()) Cleanup {
-	addr := uintptr(ptr)
-	entry := &cleanupEntry{
-		obj: encodeFinalizerPtr(addr),
-		fn:  fn,
-	}
-	gcLock.Lock()
-	if !isOnHeap(addr) {
-		gcLock.Unlock()
-		return Cleanup{}
-	}
-	entry.next = cleanups
-	if cleanups != nil {
-		cleanups.prev = entry
-	}
-	cleanups = entry
-	entry.listed = true
-	numCleanups++
-	finalizersSinceGC++
-	spawn := !finalizerRunnerStarted
-	finalizerRunnerStarted = true
-	gcLock.Unlock()
-	if spawn {
-		spawnFinalizerRunner()
-	}
-	KeepAlive(ptr)
-	return Cleanup{entry: entry}
-}
-
-func stopCleanup(entry *cleanupEntry) {
-	gcLock.Lock()
-	if entry.listed {
-		if entry.prev != nil {
-			entry.prev.next = entry.next
-		} else {
-			cleanups = entry.next
-		}
-		if entry.next != nil {
-			entry.next.prev = entry.prev
-		}
-		entry.prev = nil
-		entry.next = nil
-		entry.listed = false
-		numCleanups--
-		if finalizersSinceGC != 0 {
-			finalizersSinceGC--
-		}
-	}
-	entry.fn = nil
-	gcLock.Unlock()
-}
-
-func scanCleanups() {
-	if numCleanups == 0 {
-		return
-	}
-	for n := cleanups; n != nil; {
-		next := n.next
-		if blockFromAddr(decodeFinalizerPtr(n.obj)).findHead().state() != blockStateMark {
-			if n.prev != nil {
-				n.prev.next = next
-			} else {
-				cleanups = next
-			}
-			if next != nil {
-				next.prev = n.prev
-			}
-			n.prev = nil
-			n.listed = false
-			numCleanups--
-			n.next = cleanupPending
-			cleanupPending = n
-			finalizersQueued = true
-		}
-		n = next
-	}
-	if gcAsserts {
-		assertCleanupTable()
-	}
-}
-
-func dequeueCleanup() (func(), bool) {
-	gcLock.Lock()
-	for cleanupPending != nil {
-		n := cleanupPending
-		cleanupPending = n.next
-		fn := n.fn
-		*n = cleanupEntry{}
-		if fn != nil {
-			gcLock.Unlock()
-			return fn, true
-		}
-	}
-	gcLock.Unlock()
-	return nil, false
-}
-
 // drainFinalizers runs every queued finalizer, with gcLock released so the
 // finalizers may allocate.
 func drainFinalizers() {
@@ -439,15 +313,10 @@ func drainFinalizers() {
 	finalizerDraining = true
 	for {
 		n, objPtr := dequeueFinalizer()
-		if n != nil {
-			callFinalizer(objPtr, n.typ, n.fn)
-			continue
+		if n == nil {
+			break
 		}
-		if fn, ok := dequeueCleanup(); ok {
-			fn()
-			continue
-		}
-		break
+		callFinalizer(objPtr, n.typ, n.fn)
 	}
 	finalizerDraining = false
 }
@@ -491,7 +360,7 @@ func dequeueFinalizer() (*finalizerEntry, unsafe.Pointer) {
 func finalizerPressureGC() bool {
 	gcLock.Lock()
 	trigger := finalizerGCTrigger(numFinalizers + numCleanups)
-	if trigger == 0 || finalizersSinceGC < trigger {
+	if trigger == 0 || finalizersSinceGC+cleanupsSinceGC < trigger {
 		gcLock.Unlock()
 		return false
 	}
@@ -508,6 +377,7 @@ func finalizerPressureGC() bool {
 // wakeFinalizer starts a runner if needed, or drains inline with scheduler.none.
 // Call it after releasing gcLock because spawnFinalizerRunner allocates.
 func wakeFinalizer() {
+	wakeCleanup()
 	if hasScheduler || hasParallelism {
 		gcLock.Lock()
 		spawn := finalizerPending != nil && !finalizerRunnerStarted
