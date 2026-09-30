@@ -674,11 +674,12 @@ func alloc(size uintptr, layout unsafe.Pointer) unsafe.Pointer {
 	header.layout = parseGCLayout(layout)
 
 	// We've claimed this allocation, now we can unlock the heap.
+	queued := finalizersQueued
+	finalizersQueued = false
 	gcLock.Unlock()
 
 	// If the GC above queued any finalizers, run them now that gcLock is free.
-	if finalizersQueued {
-		finalizersQueued = false
+	if queued {
 		wakeFinalizer()
 	}
 
@@ -775,11 +776,12 @@ func GC() {
 	gcLock.Lock()
 	runGC()
 	finishSweep()
+	queued := finalizersQueued
+	finalizersQueued = false
 	gcLock.Unlock()
 
 	// If the GC queued any finalizers, run them now that gcLock is free.
-	if finalizersQueued {
-		finalizersQueued = false
+	if queued {
 		wakeFinalizer()
 	}
 }
@@ -989,31 +991,35 @@ func finishMark() {
 		}
 		scanList = (*objHeader)(unsafe.Pointer(obj.next))
 
-		// Check if the object may contain pointers.
-		if obj.layout.pointerFree() {
-			// This object doesn't contain any pointers.
-			// This is a fast path for objects like make([]int, 4096).
-			// It skips the length calculation.
-			if obj.layout.isStack() {
-				// A goroutine stack, of which only parts are roots.
-				stackReached(uintptr(unsafe.Pointer(obj)))
-			}
-			continue
-		}
-
-		// Find the last block in the object.
-		// This block contains the header.
-		lastBlock := blockFromAddr(uintptr(unsafe.Pointer(obj)))
-
-		// Find the first block in the allocation.
-		firstBlock := lastBlock.findStart()
-
-		// Compute the size of the allocation.
-		bodySize := uintptr(lastBlock-firstBlock)*bytesPerBlock + (bytesPerBlock - unsafe.Sizeof(objHeader{}))
-
-		// Scan the object.
-		obj.layout.scan(firstBlock.address(), bodySize)
+		scanObject(obj)
 	}
+}
+
+func scanObject(obj *objHeader) {
+	// Check if the object may contain pointers.
+	if obj.layout.pointerFree() {
+		// This object doesn't contain any pointers.
+		// This is a fast path for objects like make([]int, 4096).
+		// It skips the length calculation.
+		if obj.layout.isStack() {
+			// A goroutine stack, of which only parts are roots.
+			stackReached(uintptr(unsafe.Pointer(obj)))
+		}
+		return
+	}
+
+	// Find the last block in the object.
+	// This block contains the header.
+	lastBlock := blockFromAddr(uintptr(unsafe.Pointer(obj)))
+
+	// Find the first block in the allocation.
+	firstBlock := lastBlock.findStart()
+
+	// Compute the size of the allocation.
+	bodySize := uintptr(lastBlock-firstBlock)*bytesPerBlock + (bytesPerBlock - unsafe.Sizeof(objHeader{}))
+
+	// Scan the object.
+	obj.layout.scan(firstBlock.address(), bodySize)
 }
 
 // mark a GC root at the address addr.
@@ -1453,6 +1459,7 @@ func SetFinalizer(obj interface{}, finalizer interface{}) {
 	}
 
 	registerFinalizer(uintptr(objPtr), finalizer)
+	KeepAlive(obj)
 }
 
 // poolGCCount is the number of collections so far, for sync.Pool.
