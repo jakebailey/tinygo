@@ -1,4 +1,4 @@
-//go:build !gc.boehm && !gc.conservative && !gc.precise
+//go:build !gc.conservative && !gc.precise && !gc.boehm
 
 package runtime
 
