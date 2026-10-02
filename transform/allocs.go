@@ -691,6 +691,9 @@ func (a *escapeAnalysis) checkUses(value llvm.Value, allowReturn bool, result *e
 			// Store only escapes when the value is stored to, not when the
 			// value is stored into another value.
 			if use.Operand(0) == value {
+				if use.Operand(1).Name() == "runtime.gcStackObjects" {
+					break
+				}
 				// A store into a local object is fine if the object and the
 				// values loaded from it do not escape. Not done in loops, where
 				// an older object could stay reachable through the slot.

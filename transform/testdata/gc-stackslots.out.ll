@@ -252,6 +252,245 @@ define void @allocAndSave(ptr %x) {
   ret void
 }
 
+declare void @usePointer(ptr)
+
+define void @deadBeforeCollection() {
+  %gc.stackobject = alloca [1 x ptr], align 4
+  store volatile ptr %gc.stackobject, ptr @runtime.gcStackObjects, align 4
+  %ptr = call ptr @getPointer()
+  %1 = getelementptr [1 x ptr], ptr %gc.stackobject, i32 0, i32 0
+  store ptr %ptr, ptr %1, align 4
+  call void @usePointer(ptr %ptr)
+  call void @someArbitraryFunction()
+  ret void
+}
+
+define void @liveInteriorPointer() {
+  %gc.stackobject = alloca [1 x ptr], align 4
+  store volatile ptr %gc.stackobject, ptr @runtime.gcStackObjects, align 4
+  %ptr = call ptr @getPointer()
+  %1 = getelementptr [1 x ptr], ptr %gc.stackobject, i32 0, i32 0
+  store ptr %ptr, ptr %1, align 4
+  %field = getelementptr i8, ptr %ptr, i32 1
+  call void @someArbitraryFunction()
+  call void @usePointer(ptr %field)
+  call void @someArbitraryFunction()
+  ret void
+}
+
+define void @deadOnOneBranch(i1 %condition) {
+entry:
+  %gc.stackobject = alloca [1 x ptr], align 4
+  %ptr = call ptr @getPointer()
+  br i1 %condition, label %live, label %dead
+
+live:                                             ; preds = %entry
+  store volatile ptr %gc.stackobject, ptr @runtime.gcStackObjects, align 4
+  %0 = getelementptr [1 x ptr], ptr %gc.stackobject, i32 0, i32 0
+  store ptr %ptr, ptr %0, align 4
+  call void @someArbitraryFunction()
+  call void @usePointer(ptr %ptr)
+  br label %end
+
+dead:                                             ; preds = %entry
+  call void @someArbitraryFunction()
+  br label %end
+
+end:                                              ; preds = %dead, %live
+  call void @someArbitraryFunction()
+  ret void
+}
+
+define void @liveAcrossLoop(i1 %repeat) {
+entry:
+  %gc.stackobject = alloca [1 x ptr], align 4
+  store volatile ptr %gc.stackobject, ptr @runtime.gcStackObjects, align 4
+  %ptr = call ptr @getPointer()
+  %0 = getelementptr [1 x ptr], ptr %gc.stackobject, i32 0, i32 0
+  store ptr %ptr, ptr %0, align 4
+  br label %loop
+
+loop:                                             ; preds = %loop, %entry
+  call void @someArbitraryFunction()
+  call void @usePointer(ptr %ptr)
+  br i1 %repeat, label %loop, label %end
+
+end:                                              ; preds = %loop
+  call void @someArbitraryFunction()
+  ret void
+}
+
+declare { ptr, i32 } @getAggregate()
+
+declare void @useAggregate({ ptr, i32 })
+
+define void @liveAggregate() {
+  %gc.stackobject = alloca [1 x ptr], align 4
+  store volatile ptr %gc.stackobject, ptr @runtime.gcStackObjects, align 4
+  %1 = getelementptr [1 x ptr], ptr %gc.stackobject, i32 0, i32 0
+  store ptr null, ptr %1, align 4
+  %value = call { ptr, i32 } @getAggregate()
+  %2 = extractvalue { ptr, i32 } %value, 0
+  %3 = getelementptr [1 x ptr], ptr %gc.stackobject, i32 0, i32 0
+  store ptr %2, ptr %3, align 4
+  %ptr = extractvalue { ptr, i32 } %value, 0
+  call void @someArbitraryFunction()
+  call void @useAggregate({ ptr, i32 } %value)
+  call void @someArbitraryFunction()
+  ret void
+}
+
+define void @deadStackAllocation() {
+  %gc.stackobject = alloca [2 x ptr], align 4
+  store volatile ptr %gc.stackobject, ptr @runtime.gcStackObjects, align 4
+  %storage = alloca ptr, align 4
+  %ptr = call ptr @getPointer()
+  %1 = getelementptr [2 x ptr], ptr %gc.stackobject, i32 0, i32 1
+  store ptr %ptr, ptr %1, align 4
+  store ptr %ptr, ptr %storage, align 4
+  call void @someArbitraryFunction()
+  %loaded = load ptr, ptr %storage, align 4
+  store volatile ptr null, ptr %storage, align 4
+  %2 = getelementptr [2 x ptr], ptr %gc.stackobject, i32 0, i32 0
+  store ptr %loaded, ptr %2, align 4
+  call void @usePointer(ptr %loaded)
+  call void @someArbitraryFunction()
+  ret void
+}
+
+define void @escapedStackAllocation() {
+  %storage = alloca ptr, align 4
+  %ptr = call ptr @getPointer()
+  store ptr %ptr, ptr %storage, align 4
+  store ptr %storage, ptr @ptrGlobal, align 4
+  call void @someArbitraryFunction()
+  ret void
+}
+
+define void @deadByteArrayStackAllocation() {
+  %gc.stackobject = alloca [2 x ptr], align 4
+  store volatile ptr %gc.stackobject, ptr @runtime.gcStackObjects, align 4
+  %storage = alloca [32 x i8], align 4
+  %ptr = call ptr @getPointer()
+  %1 = getelementptr [2 x ptr], ptr %gc.stackobject, i32 0, i32 1
+  store ptr %ptr, ptr %1, align 4
+  store ptr %ptr, ptr %storage, align 4
+  call void @someArbitraryFunction()
+  %loaded = load ptr, ptr %storage, align 4
+  store volatile [32 x i8] zeroinitializer, ptr %storage, align 1
+  %2 = getelementptr [2 x ptr], ptr %gc.stackobject, i32 0, i32 0
+  store ptr %loaded, ptr %2, align 4
+  call void @usePointer(ptr %loaded)
+  call void @someArbitraryFunction()
+  ret void
+}
+
+define void @deadPointerFreeStackAllocation() {
+  %storage = alloca [32 x i8], align 4, !tinygo.gc.pointerfree !0
+  store i32 42, ptr %storage, align 4
+  call void @readPointerStorage(ptr %storage)
+  call void @someArbitraryFunction()
+  ret void
+}
+
+define void @promotedPointerFreeStackAllocation() {
+  %storage = call align 4 ptr @runtime.alloc(i32 32, ptr inttoptr (i32 3 to ptr))
+  store i32 42, ptr %storage, align 4
+  call void @readPointerStorage(ptr %storage)
+  call void @someArbitraryFunction()
+  ret void
+}
+
+define void @promotedPointerStackAllocation() {
+  %storage = call align 4 ptr @runtime.alloc(i32 32, ptr inttoptr (i32 67 to ptr))
+  %ptr = call ptr @getPointer()
+  store ptr %ptr, ptr %storage, align 4
+  call void @readPointerStorage(ptr %storage)
+  call void @someArbitraryFunction()
+  ret void
+}
+
+define void @mergedPointerFreeStackAllocation([8 x i32] %bytes) {
+  %source = alloca [32 x i8], align 4, !tinygo.gc.pointerfree !0
+  %destination = alloca [32 x i8], align 4
+  store volatile ptr %destination, ptr @runtime.gcStackObjects, align 4
+  store [8 x i32] %bytes, ptr %source, align 4
+  call void @readPointerStorage(ptr %source)
+  call void @llvm.memcpy.p0.p0.i32(ptr align 4 %destination, ptr align 4 %source, i32 32, i1 false)
+  %ptr = call ptr @getPointer()
+  store ptr %ptr, ptr %destination, align 4
+  call void @readPointerStorage(ptr %destination)
+  store volatile [32 x i8] zeroinitializer, ptr %destination, align 1
+  call void @someArbitraryFunction()
+  ret void
+}
+
+; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: readwrite)
+declare void @llvm.memcpy.p0.p0.i32(ptr noalias writeonly captures(none), ptr noalias readonly captures(none), i32, i1 immarg) #0
+
+; Function Attrs: nocallback nofree nosync nounwind willreturn memory(argmem: readwrite)
+declare void @llvm.lifetime.start.p0(ptr captures(none)) #1
+
+; Function Attrs: nocallback nofree nosync nounwind willreturn memory(argmem: readwrite)
+declare void @llvm.lifetime.end.p0(ptr captures(none)) #1
+
+declare void @readPointerStorage(ptr readonly captures(none))
+
+define void @deadStackLifetime(i1 %condition) {
+entry:
+  %gc.stackobject = alloca [1 x ptr], align 4
+  %storage = alloca ptr, align 4
+  br i1 %condition, label %active, label %end
+
+active:                                           ; preds = %entry
+  store volatile ptr %gc.stackobject, ptr @runtime.gcStackObjects, align 4
+  call void @llvm.lifetime.start.p0(ptr %storage)
+  %ptr = call ptr @getPointer()
+  %0 = getelementptr [1 x ptr], ptr %gc.stackobject, i32 0, i32 0
+  store ptr %ptr, ptr %0, align 4
+  store ptr %ptr, ptr %storage, align 4
+  call void @readPointerStorage(ptr %storage)
+  store volatile ptr null, ptr %storage, align 4
+  call void @someArbitraryFunction()
+  call void @llvm.lifetime.end.p0(ptr %storage)
+  br label %end
+
+end:                                              ; preds = %active, %entry
+  call void @someArbitraryFunction()
+  ret void
+}
+
+define void @restartedStackLifetime() {
+  %gc.stackobject = alloca [2 x ptr], align 4
+  store volatile ptr %gc.stackobject, ptr @runtime.gcStackObjects, align 4
+  %1 = getelementptr [2 x ptr], ptr %gc.stackobject, i32 0, i32 1
+  store ptr null, ptr %1, align 4
+  %storage = alloca ptr, align 4
+  call void @llvm.lifetime.start.p0(ptr %storage)
+  %first = call ptr @getPointer()
+  %2 = getelementptr [2 x ptr], ptr %gc.stackobject, i32 0, i32 0
+  store ptr %first, ptr %2, align 4
+  store ptr %first, ptr %storage, align 4
+  call void @readPointerStorage(ptr %storage)
+  store volatile ptr null, ptr %storage, align 4
+  call void @llvm.lifetime.end.p0(ptr %storage)
+  call void @someArbitraryFunction()
+  call void @llvm.lifetime.start.p0(ptr %storage)
+  %second = call ptr @getPointer()
+  %3 = getelementptr [2 x ptr], ptr %gc.stackobject, i32 0, i32 1
+  store ptr %second, ptr %3, align 4
+  store ptr %second, ptr %storage, align 4
+  call void @readPointerStorage(ptr %storage)
+  store volatile ptr null, ptr %storage, align 4
+  call void @llvm.lifetime.end.p0(ptr %storage)
+  call void @someArbitraryFunction()
+  call void @llvm.lifetime.start.p0(ptr %storage)
+  store volatile ptr null, ptr %storage, align 4
+  call void @llvm.lifetime.end.p0(ptr %storage)
+  call void @someArbitraryFunction()
+  ret void
+}
+
 declare void @"(internal/task).Pause"()
 
 define ptr @getAndPause() {
@@ -265,7 +504,7 @@ define ptr @getAndPause() {
 }
 
 ; Function Attrs: memory(argmem: readwrite)
-declare void @externCallWithMemAttr() #0
+declare void @externCallWithMemAttr() #2
 
 define ptr @getAndCallWithMemAttr() {
   %gc.stackobject = alloca [1 x ptr], align 4
@@ -325,10 +564,10 @@ done:                                             ; preds = %0
 }
 
 ; Function Attrs: nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none)
-declare i32 @llvm.umin.i32(i32, i32) #1
+declare i32 @llvm.umin.i32(i32, i32) #3
 
 ; Function Attrs: nocallback nofree nounwind willreturn memory(argmem: readwrite)
-declare void @llvm.memmove.p0.p0.i32(ptr writeonly captures(none), ptr readonly captures(none), i32, i1 immarg) #2
+declare void @llvm.memmove.p0.p0.i32(ptr writeonly captures(none), ptr readonly captures(none), i32, i1 immarg) #0
 
 define i8 @derivedPointerKeepsBase() {
   %gc.stackobject = alloca [1 x ptr], align 4
@@ -649,6 +888,7 @@ entry:
   %index = zext i1 %which to i32
   %load.addr = getelementptr inbounds [2 x ptr], ptr %array, i32 0, i32 %index
   %load = load ptr, ptr %load.addr, align 4
+  store volatile [2 x ptr] zeroinitializer, ptr %array, align 4
   ret ptr %load
 }
 
@@ -667,8 +907,10 @@ entry:
   store volatile ptr %written, ptr @runtime.gcStackObjects, align 4
   call void @storedInParam(ptr %written)
   call void @readsParam(ptr readonly %read)
+  store volatile ptr null, ptr %read, align 4
   %unused = call ptr @runtime.alloc(i32 4, ptr inttoptr (i32 3 to ptr))
   %load = load ptr, ptr %written, align 4
+  store volatile ptr null, ptr %written, align 4
   ret ptr %load
 }
 
@@ -684,6 +926,7 @@ entry:
   call void @llvm.memmove.p0.p0.i32(ptr %array, ptr %src, i32 8, i1 false)
   %unused = call ptr @runtime.alloc(i32 4, ptr inttoptr (i32 3 to ptr))
   %load = load ptr, ptr %array, align 4
+  store volatile [2 x ptr] zeroinitializer, ptr %array, align 4
   ret ptr %load
 }
 
@@ -693,6 +936,7 @@ entry:
   call void @llvm.memmove.p0.p0.i32(ptr %array, ptr %src, i32 8, i1 false)
   %ptr = call ptr @runtime.alloc(i32 4, ptr inttoptr (i32 3 to ptr))
   %load = load i8, ptr %array, align 1
+  store volatile [8 x i8] zeroinitializer, ptr %array, align 1
   ret i8 %load
 }
 
@@ -860,11 +1104,12 @@ loop:                                             ; preds = %loop, %entry
 end:                                              ; preds = %loop
   %unused = call ptr @runtime.alloc(i32 4, ptr inttoptr (i32 3 to ptr))
   %load = load ptr, ptr %array, align 4
+  store volatile [2 x ptr] zeroinitializer, ptr %array, align 4
   ret ptr %load
 }
 
 ; Function Attrs: memory(argmem: readwrite)
-declare void @hostCall(ptr) #0
+declare void @hostCall(ptr) #2
 
 define ptr @hostImportSafePoint() {
   %gc.stackobject = alloca [1 x ptr], align 4
@@ -876,6 +1121,9 @@ define ptr @hostImportSafePoint() {
   ret ptr %ptr
 }
 
-attributes #0 = { memory(argmem: readwrite) "wasm-import-module"="env" "wasm-import-name"="hostCall" }
-attributes #1 = { nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none) }
-attributes #2 = { nocallback nofree nounwind willreturn memory(argmem: readwrite) }
+attributes #0 = { nocallback nofree nounwind willreturn memory(argmem: readwrite) }
+attributes #1 = { nocallback nofree nosync nounwind willreturn memory(argmem: readwrite) }
+attributes #2 = { memory(argmem: readwrite) "wasm-import-module"="env" "wasm-import-name"="hostCall" }
+attributes #3 = { nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none) }
+
+!0 = !{}
