@@ -374,6 +374,9 @@ func (a *escapeAnalysis) valueEscapesAt(value llvm.Value, allowReturn bool) (res
 			// Store only escapes when the value is stored to, not when the
 			// value is stored into another value.
 			if use.Operand(0) == value {
+				if use.Operand(1).Name() == "runtime.gcStackObjects" {
+					continue
+				}
 				return escapeResult{escapeAt: use}
 			}
 		case llvm.Call:
