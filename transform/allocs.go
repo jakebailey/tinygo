@@ -123,6 +123,9 @@ func OptimizeAllocs(mod llvm.Module, printAllocs *regexp.Regexp, maxStackAlloc u
 		allocaType := llvm.ArrayType(mod.Context().Int8Type(), int(size))
 		alloca := builder.CreateAlloca(allocaType, "stackalloc")
 		alloca.SetAlignment(alignment)
+		if !mod.NamedGlobal("runtime.gcStackObjects").IsNil() && isPointerFreeAllocation(heapalloc) {
+			llvmutil.MarkPointerFreeAlloca(alloca)
+		}
 
 		// Mark the lifetime of compiler temporaries so their stack slots can be shared.
 		var lastUse llvm.Value
