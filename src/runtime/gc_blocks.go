@@ -352,6 +352,20 @@ type objHeader struct {
 	layout gcLayout
 }
 
+func blockAllocation(addr uintptr) (base, size uintptr) {
+	if !isOnHeap(addr) || blockFromAddr(addr).state() == blockStateFree {
+		return
+	}
+	head := blockFromAddr(addr).findHead()
+	first := head
+	for first > 0 && (first-1).state() == blockStateTail {
+		first--
+	}
+	base = first.address()
+	size = uintptr(head-first)*bytesPerBlock + bytesPerBlock - unsafe.Sizeof(objHeader{})
+	return
+}
+
 // freeRange is a node on the outer list of range lengths.
 // The free ranges are structured as two nested singly-linked lists:
 // - The outer level (freeRange) has one entry for each unique range length.
@@ -674,11 +688,12 @@ func alloc(size uintptr, layout unsafe.Pointer) unsafe.Pointer {
 	header.layout = parseGCLayout(layout)
 
 	// We've claimed this allocation, now we can unlock the heap.
+	queued := finalizersQueued
+	finalizersQueued = false
 	gcLock.Unlock()
 
 	// If the GC above queued any finalizers, run them now that gcLock is free.
-	if finalizersQueued {
-		finalizersQueued = false
+	if queued {
 		wakeFinalizer()
 	}
 
@@ -775,11 +790,12 @@ func GC() {
 	gcLock.Lock()
 	runGC()
 	finishSweep()
+	queued := finalizersQueued
+	finalizersQueued = false
 	gcLock.Unlock()
 
 	// If the GC queued any finalizers, run them now that gcLock is free.
-	if finalizersQueued {
-		finalizersQueued = false
+	if queued {
 		wakeFinalizer()
 	}
 }
@@ -835,15 +851,14 @@ func runGC() (freeBytes uintptr) {
 		finishMark()
 	}
 
-	// Clear weak pointers to unreachable objects before scanFinalizers
-	// resurrects finalizable objects.
-	scanWeakHandles()
-
 	// Detect finalizable objects that became unreachable and queue their
 	// finalizers. This runs while the world is still stopped, after marking is
 	// complete and before sweep frees anything.
 	scanFinalizers()
-	scanCleanups()
+	scanWeakPointers()
+	if scanCleanups() {
+		finalizersQueued = true
+	}
 
 	// If we're using threads, resume all other threads before starting the
 	// sweep.
@@ -883,40 +898,6 @@ func runGC() (freeBytes uintptr) {
 	}
 
 	return
-}
-
-var (
-	weakHandleList *weakHandle
-	hasWeakHandles bool
-)
-
-func registerWeakHandle(h *weakHandle, ptr unsafe.Pointer) {
-	gcLock.Lock()
-	if isOnHeap(uintptr(ptr)) {
-		hasWeakHandles = true
-		h.next = weakHandleList
-		weakHandleList = h
-	}
-	gcLock.Unlock()
-}
-
-func scanWeakHandles() {
-	if !hasWeakHandles {
-		return
-	}
-	prev := &weakHandleList
-	for h := *prev; h != nil; {
-		next := h.next
-		addr := ^h.ptr
-		if blockFromAddr(addr).findHead().state() != blockStateMark {
-			h.ptr = 0
-			*prev = next
-			h.next = nil
-		} else {
-			prev = &h.next
-		}
-		h = next
-	}
 }
 
 // markRoots reads all pointers from start to end (exclusive) and if they look
@@ -989,31 +970,35 @@ func finishMark() {
 		}
 		scanList = (*objHeader)(unsafe.Pointer(obj.next))
 
-		// Check if the object may contain pointers.
-		if obj.layout.pointerFree() {
-			// This object doesn't contain any pointers.
-			// This is a fast path for objects like make([]int, 4096).
-			// It skips the length calculation.
-			if obj.layout.isStack() {
-				// A goroutine stack, of which only parts are roots.
-				stackReached(uintptr(unsafe.Pointer(obj)))
-			}
-			continue
-		}
-
-		// Find the last block in the object.
-		// This block contains the header.
-		lastBlock := blockFromAddr(uintptr(unsafe.Pointer(obj)))
-
-		// Find the first block in the allocation.
-		firstBlock := lastBlock.findStart()
-
-		// Compute the size of the allocation.
-		bodySize := uintptr(lastBlock-firstBlock)*bytesPerBlock + (bytesPerBlock - unsafe.Sizeof(objHeader{}))
-
-		// Scan the object.
-		obj.layout.scan(firstBlock.address(), bodySize)
+		scanObject(obj)
 	}
+}
+
+func scanObject(obj *objHeader) {
+	// Check if the object may contain pointers.
+	if obj.layout.pointerFree() {
+		// This object doesn't contain any pointers.
+		// This is a fast path for objects like make([]int, 4096).
+		// It skips the length calculation.
+		if obj.layout.isStack() {
+			// A goroutine stack, of which only parts are roots.
+			stackReached(uintptr(unsafe.Pointer(obj)))
+		}
+		return
+	}
+
+	// Find the last block in the object.
+	// This block contains the header.
+	lastBlock := blockFromAddr(uintptr(unsafe.Pointer(obj)))
+
+	// Find the first block in the allocation.
+	firstBlock := lastBlock.findStart()
+
+	// Compute the size of the allocation.
+	bodySize := uintptr(lastBlock-firstBlock)*bytesPerBlock + (bytesPerBlock - unsafe.Sizeof(objHeader{}))
+
+	// Scan the object.
+	obj.layout.scan(firstBlock.address(), bodySize)
 }
 
 // mark a GC root at the address addr.
@@ -1420,39 +1405,34 @@ var count4LUT = [16]uint8{
 }
 
 func SetFinalizer(obj interface{}, finalizer interface{}) {
-	// Validate the arguments up front, like the standard library does, so misuse
-	// fails fast at registration instead of corrupting state when the finalizer
-	// is later invoked. reflectlite cannot inspect a func's signature, so the
-	// exact func(*T) match is not checked; the closure ABI is uniform for any
-	// single pointer argument, which is why callFinalizer can reinterpret it.
-	if reflectlite.ValueOf(obj).Kind() != reflectlite.Pointer {
-		runtimeFatal("runtime.SetFinalizer: first argument is not a pointer")
-	}
-	if finalizer != nil && reflectlite.ValueOf(finalizer).Kind() != reflectlite.Func {
-		runtimeFatal("runtime.SetFinalizer: second argument is not a function")
-	}
+	typ := checkFinalizer(obj, finalizer)
 
 	// For an interface holding a pointer, the value word is the pointer itself.
 	objPtr := (*_interface)(unsafe.Pointer(&obj)).value
-	if objPtr == nil {
-		// A nil pointer has nothing to finalize.
-		return
-	}
 
 	gcLock.Lock()
 	addr := uintptr(objPtr)
-	manual := false
-	if isOnHeap(addr) {
-		head := blockFromAddr(addr).findHead()
-		header := (*objHeader)(unsafe.Add(head.pointer(), bytesPerBlock-unsafe.Sizeof(objHeader{})))
-		manual = header.next == 1
+	base, _ := blockAllocation(addr)
+	if base == 0 {
+		gcLock.Unlock()
+		if isOnHeap(addr) {
+			runtimeFatal("runtime.SetFinalizer: pointer not in allocated block")
+		}
+		return
 	}
+	head := blockFromAddr(addr).findHead()
+	header := (*objHeader)(unsafe.Add(head.pointer(), bytesPerBlock-unsafe.Sizeof(objHeader{})))
+	manual := header.next == 1
 	gcLock.Unlock()
+	if base != addr && !reflectlite.FinalizerAllowsInterior(typ) {
+		runtimeFatal("runtime.SetFinalizer: pointer not at beginning of allocated block")
+	}
 	if manual && finalizer != nil {
 		runtimeFatal("runtime.SetFinalizer: manual allocation")
 	}
 
-	registerFinalizer(uintptr(objPtr), finalizer)
+	registerFinalizer(uintptr(objPtr), typ, finalizer)
+	KeepAlive(obj)
 }
 
 // poolGCCount is the number of collections so far, for sync.Pool.

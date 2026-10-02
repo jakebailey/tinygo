@@ -1,71 +1,90 @@
-//go:build gc.boehm || gc.conservative || gc.precise
+//go:build gc.conservative || gc.precise || gc.boehm
 
 package runtime
 
-import (
-	"internal/task"
-	"unsafe"
-)
+import "unsafe"
 
+// Addresses are complemented to avoid conservative roots; base == 0 is immortal.
+// See https://pkg.go.dev/weak#Pointer.
 type weakHandle struct {
-	// ptr stores ^uintptr(target) so conservative GC does not scan it as a
-	// live pointer, or 0 once the target becomes unreachable.
-	ptr  uintptr
 	next *weakHandle
+	obj  uintptr
+	base uintptr
 }
 
-var (
-	weakLock           task.PMutex
-	weakHandles        map[uintptr]*weakHandle
-	weakPruneThreshold = 64
-)
+var weakHandles *weakHandle
+var numWeakPointers uintptr
 
 //go:linkname registerWeakPointer weak.runtime_registerWeakPointer
 func registerWeakPointer(ptr unsafe.Pointer) unsafe.Pointer {
-	enc := ^uintptr(ptr)
-	weakLock.Lock()
-	if h := weakHandles[enc]; h != nil {
-		gcLock.Lock()
-		alive := h.ptr != 0
+	gcLock.Lock()
+	if n := findWeakPointer(^uintptr(ptr)); n != nil {
 		gcLock.Unlock()
-		if alive {
-			weakLock.Unlock()
-			KeepAlive(ptr)
-			return unsafe.Pointer(h)
-		}
+		KeepAlive(ptr)
+		return unsafe.Pointer(n)
 	}
-	h := &weakHandle{ptr: enc}
-	registerWeakHandle(h, ptr)
-	if weakHandles == nil {
-		weakHandles = make(map[uintptr]*weakHandle)
-	} else if len(weakHandles) >= weakPruneThreshold {
-		for k, entry := range weakHandles {
-			gcLock.Lock()
-			dead := entry.ptr == 0
-			gcLock.Unlock()
-			if dead {
-				delete(weakHandles, k)
-			}
-		}
-		if len(weakHandles)*2 > weakPruneThreshold {
-			weakPruneThreshold = len(weakHandles) * 2
-		} else if weakPruneThreshold > 64 && len(weakHandles)*4 < weakPruneThreshold {
-			weakPruneThreshold /= 2
-		}
+	gcLock.Unlock()
+	entry := &weakHandle{obj: ^uintptr(ptr)}
+	gcLock.Lock()
+	if n := findWeakPointer(entry.obj); n != nil {
+		gcLock.Unlock()
+		KeepAlive(ptr)
+		return unsafe.Pointer(n)
 	}
-	weakHandles[enc] = h
-	weakLock.Unlock()
+	initWeakPointer(entry, ptr)
+	entry.next = weakHandles
+	weakHandles = entry
+	numWeakPointers++
+	gcLock.Unlock()
 	KeepAlive(ptr)
-	return unsafe.Pointer(h)
+	return unsafe.Pointer(entry)
+}
+
+func findWeakPointer(addr uintptr) *weakHandle {
+	for n := weakHandles; n != nil; n = n.next {
+		if n.obj == addr {
+			return n
+		}
+	}
+	return nil
 }
 
 //go:linkname makeStrongFromWeak weak.runtime_makeStrongFromWeak
-func makeStrongFromWeak(u unsafe.Pointer) unsafe.Pointer {
+func makeStrongFromWeak(handle unsafe.Pointer) unsafe.Pointer {
 	gcLock.Lock()
-	enc := (*weakHandle)(u).ptr
-	gcLock.Unlock()
-	if enc == 0 {
-		return nil
+	var ptr unsafe.Pointer
+	if addr := (*weakHandle)(handle).obj; addr != 0 {
+		ptr = unsafe.Pointer(^addr)
 	}
-	return unsafe.Pointer(^enc)
+	gcLock.Unlock()
+	return ptr
+}
+
+func clearWeakPointers(base uintptr) {
+	if numWeakPointers == 0 {
+		return
+	}
+	for n := weakHandles; n != nil; n = n.next {
+		if n.base == ^base {
+			n.obj = 0
+		}
+	}
+}
+
+func scanWeakPointers() {
+	if numWeakPointers == 0 {
+		return
+	}
+	prev := &weakHandles
+	for n := *prev; n != nil; n = *prev {
+		if n.obj != 0 && weakPointerLive(n) {
+			prev = &n.next
+			continue
+		}
+		cancelWeakPointer(n)
+		n.obj = 0
+		*prev = n.next
+		n.next = nil
+		numWeakPointers--
+	}
 }
