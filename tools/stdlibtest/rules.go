@@ -591,9 +591,6 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	if qemu {
 		r.skipTests("flag", "TestExitCode")
 	}
-	// Boehm does not reclaim unreachable timers and tickers in this test.
-	r.skipTests("time", "TestTimerGC")
-
 	// These tests start subprocesses. macOS startProcess is a stub.
 	if darwin {
 		r.skipTests("flag", "TestExitCode")
