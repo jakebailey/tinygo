@@ -605,8 +605,6 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	if qemu {
 		r.skipTests("flag", "TestExitCode")
 	}
-	// Boehm does not reclaim unreachable timers and tickers in this test.
-	r.skipTests("time", "TestTimerGC")
 	// Wycheproof tests download their test vectors from proxy.golang.org.
 	for _, pkg := range []string{
 		"crypto/cipher", "crypto/dsa", "crypto/ecdh", "crypto/ecdsa", "crypto/ed25519",
