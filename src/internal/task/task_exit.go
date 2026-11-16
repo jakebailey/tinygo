@@ -44,6 +44,7 @@ func exit(goexit bool, next *Task) {
 		synctestTaskWake(next)
 	}
 	exitSynctest(t)
+	exitWorker(t)
 	remaining := liveTasks.Add(^uint32(0))
 	if t == mainTask {
 		if goexit {
