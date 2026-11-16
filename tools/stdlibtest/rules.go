@@ -621,13 +621,15 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		r.skipTests("flag", "TestExitCode")
 		r.skipTests("math/rand", "TestDefaultRace")
 		r.skipTests("sync", "TestMutexMisuse")
-		// Timer and goroutine stress tests can exhaust macOS threads.
-		r.skipTests("internal/singleflight", "TestDoAndForgetUnsharedRace")
-		r.skipTests("time", "TestStopResult", "TestResetResult", "TestLongAdjustTimers")
-		r.skipTest("time", `^TestZeroTimer$/^impl=(func|cache)$`)
+		if hasTag("scheduler.threads") {
+			// Timer and goroutine stress tests can exhaust macOS threads.
+			r.skipTests("internal/singleflight", "TestDoAndForgetUnsharedRace")
+			r.skipTests("time", "TestStopResult", "TestResetResult", "TestLongAdjustTimers")
+			r.skipTest("time", `^TestZeroTimer$/^impl=(func|cache)$`)
+		}
 	}
 	// This test can exhaust Boehm's mark stack or Darwin's thread limit.
-	if hasTag("gc.boehm") || darwin {
+	if hasTag("gc.boehm") || (darwin && hasTag("scheduler.threads")) {
 		r.skipTests("internal/synctest", "TestWaitGroupManyBubbles")
 	}
 	blockGC := hasTag("gc.precise") || hasTag("gc.conservative")
