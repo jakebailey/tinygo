@@ -46,9 +46,3 @@ func (t *Task) Resume() {
 	t.gcData.swap()
 	t.releaseStack()
 }
-
-//go:linkname lockScheduler runtime.lockScheduler
-func lockScheduler()
-
-//go:linkname unlockScheduler runtime.unlockScheduler
-func unlockScheduler()
