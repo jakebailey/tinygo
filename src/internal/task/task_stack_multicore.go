@@ -50,9 +50,3 @@ func (t *Task) Resume() {
 	t.state.running = false
 	t.releaseStack()
 }
-
-//go:linkname lockScheduler runtime.lockScheduler
-func lockScheduler()
-
-//go:linkname unlockScheduler runtime.unlockScheduler
-func unlockScheduler()
