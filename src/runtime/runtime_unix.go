@@ -404,11 +404,14 @@ func signal_enable(s uint32) {
 	}
 
 	// Non-atomic on purpose. Only waitForEvents reads hasSignals, and the
-	// threads scheduler never calls it, so the watcher does not depend on it.
+	// parallel schedulers never call it, so the watcher does not depend on it.
 	hasSignals = true
 
-	// Under the threads scheduler only sleepTicks reaches checkSignals.
+	// The parallel schedulers don't call waitForEvents, so they need a
+	// goroutine that waits for signals.
 	startSignalWatcher()
+
+	wantedSignals[s/32].Or(uint32(1) << (s % 32))
 
 	// It's easier to implement this function in C.
 	tinygo_signal_enable(s)
@@ -417,9 +420,10 @@ func signal_enable(s uint32) {
 // signalWatcherStarted is never cleared, the watcher never exits.
 var signalWatcherStarted atomic.Bool
 
-// startSignalWatcher starts the watcher once, under the threads scheduler only.
+// startSignalWatcher starts the watcher once, under the parallel schedulers
+// only.
 func startSignalWatcher() {
-	if hasScheduler || !hasParallelism {
+	if !hasParallelism {
 		return
 	}
 	if !signalWatcherStarted.Swap(true) {
@@ -432,7 +436,9 @@ func startSignalWatcher() {
 func signalWatcher() {
 	for {
 		// Block until the signal handler bumps the futex from 0 to 1.
+		entersyscall()
 		signalFutex.Wait(0)
+		exitsyscall()
 		if signalFutex.Swap(0) != 0 {
 			checkSignals()
 		}
@@ -445,6 +451,7 @@ func signal_ignore(s uint32) {
 		return
 	}
 	tinygo_signal_ignore(s)
+	wantedSignals[s/32].And(^(uint32(1) << (s % 32)))
 }
 
 //go:linkname signal_disable os/signal.signal_disable
@@ -453,6 +460,7 @@ func signal_disable(s uint32) {
 		return
 	}
 	tinygo_signal_disable(s)
+	wantedSignals[s/32].And(^(uint32(1) << (s % 32)))
 }
 
 //go:linkname signal_ignored os/signal.signal_ignored
@@ -463,10 +471,20 @@ func signal_ignored(s uint32) bool {
 	return tinygo_signal_ignored(s) != 0
 }
 
+// Bitmask of signals currently enabled via signal_enable.
+var wantedSignals [maxSignals / 32]atomic.Uint32
+
+// Number of threads currently running tinygo_signal_handler.
+var signalDelivering atomic.Int32
+
 //go:linkname signal_waitUntilIdle os/signal.signalWaitUntilIdle
 func signal_waitUntilIdle() {
-	// Wait until signal_recv has processed all signals.
-	for hasReceivedSignal() {
+	// Wait until all in-flight signal handlers have finished and the os/signal
+	// loop has delivered any received signals and returned to signal_recv.
+	for signalDelivering.Load() != 0 || hasReceivedSignal() || signalRecvWaiter.Load() == nil {
+		if hasReceivedSignal() {
+			checkSignals()
+		}
 		Gosched()
 	}
 }
@@ -494,11 +512,20 @@ func os_sigpipe() {
 //export tinygo_sigpipe
 func tinygo_sigpipe()
 
+//export tinygo_signal_reraise
+func tinygo_signal_reraise(s int32)
+
 // void tinygo_signal_handler(int sig);
 //
 //export tinygo_signal_handler
 func tinygo_signal_handler(s int32) {
 	if s < 0 || uint32(s) >= maxSignals {
+		return
+	}
+	signalDelivering.Add(1)
+	if wantedSignals[uint32(s)/32].Load()&(uint32(1)<<(uint32(s)%32)) == 0 {
+		signalDelivering.Add(-1)
+		tinygo_signal_reraise(s)
 		return
 	}
 	receivedSignals[uint32(s)/32].Or(uint32(1) << (uint32(s) % 32))
@@ -511,6 +538,7 @@ func tinygo_signal_handler(s int32) {
 		// goroutines.
 		signalFutex.WakeAll()
 	}
+	signalDelivering.Add(-1)
 }
 
 // Task waiting for a signal to arrive, or nil if it is running or there are no

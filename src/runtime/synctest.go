@@ -125,6 +125,14 @@ func (bubble *synctestBubble) queueTimer(tn *timerNode) bool {
 		bubble.lock.Unlock()
 		return true
 	}
+	if hasParallelism {
+		bubble.reserveTimerRoomLocked()
+		if tn.timer.when <= bubble.now {
+			bubble.addFiringTimerLocked(tn)
+			bubble.lock.Unlock()
+			return true
+		}
+	}
 	bubble.addTimerLocked(tn)
 	bubble.lock.Unlock()
 	return false
@@ -132,6 +140,9 @@ func (bubble *synctestBubble) queueTimer(tn *timerNode) bool {
 
 func (bubble *synctestBubble) finishTimer(tn *timerNode) {
 	bubble.lock.Lock()
+	if hasParallelism && tn.timer.period != 0 {
+		bubble.reserveTimerRoomLocked()
+	}
 	bubble.removeFiringTimerLocked(tn)
 	if tn.stopped || tn.timer.stopped {
 		bubble.lock.Unlock()
@@ -153,6 +164,21 @@ func (bubble *synctestBubble) finishTimer(tn *timerNode) {
 	}
 	bubble.addTimerLocked(tn)
 	bubble.lock.Unlock()
+}
+
+// reserveTimerRoomLocked grows the timer heap without holding bubble.lock so
+// allocation cannot block on gcLock while holding a hostMutex.
+func (bubble *synctestBubble) reserveTimerRoomLocked() {
+	for len(bubble.timers.nodes) == cap(bubble.timers.nodes) {
+		n := 2*cap(bubble.timers.nodes) + 1
+		bubble.lock.Unlock()
+		nodes := make([]*timerNode, 0, n)
+		bubble.lock.Lock()
+		if cap(nodes) > cap(bubble.timers.nodes) {
+			nodes = append(nodes, bubble.timers.nodes...)
+			bubble.timers.nodes = nodes
+		}
+	}
 }
 
 func (bubble *synctestBubble) addTimerLocked(tn *timerNode) {
