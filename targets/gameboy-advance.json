@@ -11,6 +11,8 @@
 	},
 	"goos": "linux",
 	"goarch": "arm",
+	"scheduler": "unified",
+	"default-stack-size": 4096,
 	"linker": "ld.lld",
 	"rtlib": "compiler-rt",
 	"libc": "picolibc",
@@ -27,6 +29,7 @@
 	"linkerscript": "targets/gameboy-advance.ld",
 	"extra-files": [
 		"targets/gameboy-advance.s",
+		"src/internal/task/task_stack_arm.S",
 		"src/runtime/asm_arm.S"
 	],
 	"gdb": ["gdb-multiarch"],
