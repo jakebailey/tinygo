@@ -80,7 +80,6 @@ int tinygo_signal_ignored(uint32_t sig) {
     }
     return act.sa_handler == SIG_IGN;
 }
-
 // Die by SIGPIPE after a failed write to stdout or stderr, as Go does, unless
 // the program asked for the signal.
 void tinygo_sigpipe(void) {
@@ -95,4 +94,8 @@ void tinygo_sigpipe(void) {
     raise(SIGPIPE);
     // As in Go's dieFromSignal, exit if the signal did not end the process.
     _exit(2);
+}
+
+void tinygo_signal_reraise(int sig) {
+    raise(sig);
 }

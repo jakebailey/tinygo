@@ -1,4 +1,4 @@
-//go:build (scheduler.tasks || scheduler.cores) && arm && !cortexm && !avr && !xtensa && !tinygo.riscv
+//go:build (scheduler.tasks || scheduler.cores || scheduler.workers) && arm && !cortexm && !avr && !xtensa && !tinygo.riscv
 
 package task
 
