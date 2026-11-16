@@ -57,3 +57,7 @@ int tinygo_signal_ignored(uint32_t sig) {
     }
     return act.sa_handler == SIG_IGN;
 }
+
+void tinygo_signal_reraise(int sig) {
+    raise(sig);
+}

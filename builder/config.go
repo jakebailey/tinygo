@@ -77,8 +77,8 @@ func NewConfig(options *compileopts.Options) (*compileopts.Config, error) {
 	}
 	// Cooperative threads (wasip3) only switch at blocking calls, so a single
 	// unwind signal is enough there.
-	if config.PanicUnwind() == "explicit" && config.Scheduler() == "threads" && !slices.Contains(config.BuildTags(), "wasip3") {
-		return nil, errors.New("explicit panic unwinding is not supported with the threads scheduler")
+	if config.PanicUnwind() == "explicit" && ((config.Scheduler() == "threads" && !slices.Contains(config.BuildTags(), "wasip3")) || config.Scheduler() == "workers") {
+		return nil, errors.New("explicit panic unwinding is not supported with the " + config.Scheduler() + " scheduler")
 	}
 	return config, nil
 }
