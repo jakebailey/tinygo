@@ -18,8 +18,6 @@ const (
 	timerConfig  = esp.TIMG_T_CONFIG_EN | esp.TIMG_T_CONFIG_INCREASE | timerDivider<<esp.TIMG_T_CONFIG_DIVIDER_Pos
 )
 
-const numCPU = 2
-
 // This is the function called on startup after the flash (IROM/DROM) is
 // initialized and the stack pointer has been set.
 //

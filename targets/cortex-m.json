@@ -4,7 +4,7 @@
 	"goarch": "arm",
 	"opt": "z",
 	"gc": "conservative",
-	"scheduler": "tasks",
+	"scheduler": "unified",
 	"linker": "ld.lld",
 	"rtlib": "compiler-rt",
 	"libc": "picolibc",

@@ -7,7 +7,7 @@
   "goarch": "amd64",
   "opt": "z",
   "gc": "leaking",
-  "scheduler": "tasks",
+  "scheduler": "unified",
   "linker": "ld.lld",
   "linker-flavor": "coff",
   "libc": "picolibc",
