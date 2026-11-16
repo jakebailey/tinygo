@@ -18,8 +18,6 @@ const (
 	timerConfig  = esp.TIMG_T_CONFIG_EN | esp.TIMG_T_CONFIG_INCREASE | timerDivider<<esp.TIMG_T_CONFIG_DIVIDER_Pos
 )
 
-const numCPU = 2
-
 // Set (1) or clear (0) the FROM_CPU interrupt of the given core.
 func signalCore(core, value uint32) {
 	esp.SYSTEM.CPU_INTR_FROM_CPU[core].Set(value)

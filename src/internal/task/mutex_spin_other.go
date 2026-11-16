@@ -1,4 +1,4 @@
-//go:build !tinygo.unicore && (!scheduler.threads || (!amd64 && !arm64))
+//go:build !tinygo.unicore && (!exec.workers || (!amd64 && !arm64))
 
 package task
 

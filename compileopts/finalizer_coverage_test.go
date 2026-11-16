@@ -12,7 +12,7 @@ import (
 // It uses validSchedulerOptions so new schedulers are included.
 func TestFinalizerRunnerSchedulerCoverage(t *testing.T) {
 	files := []string{
-		"gc_finalizer_sched.go",
+		"gc_finalizer_sched_single.go",
 		"gc_finalizer_sched_none.go",
 		"gc_finalizer_sched_other.go",
 	}
