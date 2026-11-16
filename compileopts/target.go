@@ -556,6 +556,7 @@ func defaultTarget(options *Options) (*TargetSpec, error) {
 			"src/runtime/cpuprof.c",
 			"src/runtime/cpuprof_linux.c",
 			"src/runtime/runtime_unix.c",
+			"src/runtime/scheduler_workers.c",
 			"src/runtime/signal.c")
 	case "windows":
 		spec.GC = "boehm"
