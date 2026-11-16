@@ -21,10 +21,25 @@ import (
 	"tinygo.org/x/go-llvm"
 )
 
+// Tests that need a scheduler that runs goroutines on a pool of threads.
+var workersTests = []platTest{
+	{name: "lockosthread.go", schedulers: []string{"workers"}},
+	{name: "workers.go", schedulers: []string{"workers"}},
+}
+
+// Tests for the unified scheduler on emulated Linux architectures. These
+// focus on the scheduler, the full list already runs with the default one.
+var unifiedEmulatedTests = append([]platTest{
+	{name: "channel.go", schedulers: []string{"workers"}},
+	{name: "gc.go", schedulers: []string{"workers"}},
+	{name: "gcstacks.go", schedulers: []string{"workers"}},
+	{name: "signal.go", schedulers: []string{"workers"}},
+	{name: "timers.go", schedulers: []string{"workers"}},
+}, workersTests...)
 func TestBuild(t *testing.T) {
 	t.Parallel()
 
-	allSchedulers := []string{"asyncify", "cores", "tasks", "threads"}
+	allSchedulers := []string{"asyncify", "cores", "tasks", "threads", "workers"}
 	// wasm, wasip1 and wasip2 generate the same code for these programs.
 	oneWasmTarget := []string{"wasip1", "wasip3"}
 	tests := []platTest{
@@ -93,6 +108,21 @@ func TestBuild(t *testing.T) {
 		t.Parallel()
 		hostOptions := optionsFromTarget("", sema)
 		runPlatTests(hostOptions, tests, t)
+
+		if runtime.GOOS == "linux" {
+			t.Run("unified", func(t *testing.T) {
+				t.Parallel()
+				options := hostOptions
+				options.Scheduler = "unified"
+				runPlatTests(options, append(tests[:len(tests):len(tests)], workersTests...), t)
+				for _, procs := range []string{"1", "3"} {
+					t.Run("workers.go-GOMAXPROCS="+procs, func(t *testing.T) {
+						t.Parallel()
+						runTest("workers.go", options, t, nil, []string{"GOMAXPROCS=" + procs})
+					})
+				}
+			})
+		}
 
 		// scheduler.threads needs threadID, which exists only on Linux and Darwin.
 		// scheduler.none does not link on Windows.
@@ -450,6 +480,11 @@ func TestBuild(t *testing.T) {
 					t.Parallel()
 					runPlatTests(options, tests, t)
 				})
+				t.Run(name+"-unified", func(t *testing.T) {
+					options := options
+					options.Scheduler = "unified"
+					runPlatTests(options, unifiedEmulatedTests, t)
+				})
 			}
 		}
 		t.Run("MIPS little-endian", func(t *testing.T) {
@@ -606,10 +641,7 @@ func runPlatTests(options compileopts.Options, tests []platTest, t *testing.T) {
 		t.Fatal("failed to load target spec:", err)
 	}
 
-	scheduler := options.Scheduler
-	if scheduler == "" {
-		scheduler = spec.Scheduler
-	}
+	scheduler := (&compileopts.Config{Options: &options, Target: spec}).Scheduler()
 
 	// FIXME: this should really be:
 	// isWebAssembly := strings.HasPrefix(spec.Triple, "wasm")
