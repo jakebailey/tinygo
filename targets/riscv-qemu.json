@@ -9,7 +9,9 @@
 		"machine.hwrng"
 	],
 	"serial": "uart",
-	"scheduler": "cores",
+	"scheduler": "unified",
+	"max-cores": 4,
+	"default-cores": 4,
 	"default-stack-size": 16384,
 	"cflags": [
 		"-DTINYGO_CORES=4"

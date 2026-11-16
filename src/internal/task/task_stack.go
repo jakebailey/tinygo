@@ -1,4 +1,4 @@
-//go:build scheduler.tasks || scheduler.cores || scheduler.workers
+//go:build (exec.single || exec.multicore || exec.workers) && !stack.asyncify
 
 package task
 
@@ -27,6 +27,8 @@ type state struct {
 	// When initializing the goroutine, the stackCanary constant is stored there.
 	// If the stack overflowed, the word will likely no longer equal stackCanary.
 	canaryPtr *uintptr
+
+	stackBounds
 }
 
 const hasReleasableStack = true
@@ -35,7 +37,7 @@ func (t *Task) releaseStack() {
 	if !t.Exited {
 		return
 	}
-	// PauseLocked returns with the scheduler lock held (task_stack_multicore.go).
+	// PauseLocked returns with the scheduler lock held (task_stack_parallel.go).
 	// Drop all stack references without taking gcLock and let GC reclaim the stack.
 	t.state = state{}
 	t.gcData = gcData{}
@@ -58,6 +60,7 @@ func (s *state) initialize(fn uintptr, args unsafe.Pointer, stackSize uintptr) {
 	// the next stack switch, there was a stack overflow.
 	s.canaryPtr = (*uintptr)(stack)
 	*s.canaryPtr = stackCanary
+	s.stackBounds.set(uintptr(stack) + stackSize)
 
 	// Get a pointer to the top of the stack, where the initial register values
 	// are stored. They will be popped off the stack on the first stack switch

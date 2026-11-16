@@ -13,7 +13,7 @@
   "opt": "z",
   "gc": "leaking",
   "serial": "uart",
-  "scheduler": "tasks",
+  "scheduler": "unified",
   "linker": "ld.lld",
   "linker-flavor": "coff",
   "libc": "picolibc",

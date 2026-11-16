@@ -136,6 +136,11 @@ static uint64_t cpuprof_time_ns(struct cpuprof_time_value user, struct cpuprof_t
            ((uint64_t)user.microseconds + sys.microseconds) * 1000ull;
 }
 
+// Worker stack helpers, implemented in Go.
+void tinygo_cpuprof_workers_lock(void);
+void tinygo_cpuprof_workers_unlock(void);
+int tinygo_cpuprof_worker_stack_bounds(uintptr_t thread, uintptr_t sp, uintptr_t *lo, uintptr_t *hi);
+
 // Sample a thread if it used CPU time since the last wakeup. With record set
 // to 0 only note its CPU time.
 static void cpuprof_sample_thread(cpuprof_port_t thread, int record) {
@@ -162,7 +167,9 @@ static void cpuprof_sample_thread(cpuprof_port_t thread, int record) {
         lo = hi - pthread_get_stacksize_np(pt);
     }
 
+    tinygo_cpuprof_workers_lock();
     if (thread_suspend(thread) != 0) {
+        tinygo_cpuprof_workers_unlock();
         cpuprof_drop(delta);
         return;
     }
@@ -170,13 +177,20 @@ static void cpuprof_sample_thread(cpuprof_port_t thread, int record) {
     count = sizeof(state) / sizeof(uint32_t);
     if (thread_get_state(thread, CPUPROF_THREAD_STATE, (uint32_t *)&state, &count) != 0) {
         thread_resume(thread);
+        tinygo_cpuprof_workers_unlock();
         cpuprof_drop(delta);
         return;
     }
     uintptr_t sp = CPUPROF_SP(state);
+    uintptr_t walk_lo = sp > lo ? sp : lo;
+    uintptr_t walk_hi = hi;
+    if (pt != NULL) {
+        tinygo_cpuprof_worker_stack_bounds((uintptr_t)pt, sp, &walk_lo, &walk_hi);
+    }
     uintptr_t pcs[CPUPROF_MAX_DEPTH];
-    uintptr_t n = cpuprof_walk(CPUPROF_PC(state), CPUPROF_FP(state), sp > lo ? sp : lo, hi, pcs);
+    uintptr_t n = cpuprof_walk(CPUPROF_PC(state), CPUPROF_FP(state), walk_lo, walk_hi, pcs);
     thread_resume(thread);
+    tinygo_cpuprof_workers_unlock();
     cpuprof_add(pcs, n, delta);
 }
 

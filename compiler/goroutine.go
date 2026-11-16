@@ -129,7 +129,7 @@ func (b *builder) createGo(instr *ssa.Go) {
 	} else {
 		// The stack size is fixed at compile time. By emitting it here as a
 		// constant, it can be optimized.
-		if (b.Scheduler == "tasks" || b.Scheduler == "asyncify" || b.Scheduler == "workers") && b.DefaultStackSize == 0 {
+		if b.Scheduler == "unified" && b.DefaultStackSize == 0 {
 			b.addError(instr.Pos(), "default stack size for goroutines is not set")
 		}
 		stackSize = llvm.ConstInt(b.uintptrType, b.DefaultStackSize, false)
@@ -192,13 +192,13 @@ func (b *builder) createWasmExport() {
 	// is initialized).
 	builder.createRuntimeCall("wasmExportCheckRun", nil, "")
 
-	if b.Scheduler == "none" || b.Scheduler == "threads" {
-		// When the scheduler has been disabled (or when every goroutine is a
-		// thread), this is really trivial: just call the function.
+	if b.Scheduler == "none" || b.ExecutionMode == "wasip3" {
+		// When the scheduler has been disabled (or when the host manages
+		// cooperative tasks), this is really trivial: just call the function.
 		params := exportedFn.Params()
 		params = append(params, b.dataPtrNull) // context parameter
 		retval := builder.CreateCall(b.llvmFnType, b.llvmFn, params, "")
-		if b.Scheduler == "threads" {
+		if b.ExecutionMode == "wasip3" {
 			builder.createRuntimeCall("wasmExportReturn", nil, "")
 		}
 		if b.fn.Signature.Results() == nil {
@@ -325,7 +325,7 @@ func (c *context) createGoroutineStartWrapper(fnType llvm.Type, fn llvm.Value, p
 
 	var exitGoroutine llvm.Value
 	var exitGoroutineType llvm.Type
-	if c.Scheduler == "asyncify" {
+	if c.StackSwitching == "asyncify" {
 		exitGoroutineType, exitGoroutine = c.getFunction(c.program.ImportedPackage("runtime").Members["exitGoroutine"].(*ssa.Function))
 	}
 
@@ -390,7 +390,7 @@ func (c *context) createGoroutineStartWrapper(fnType llvm.Type, fn llvm.Value, p
 			// Create the call.
 			b.CreateCall(fnType, fn, params, "")
 
-			if c.Scheduler == "asyncify" {
+			if c.StackSwitching == "asyncify" {
 				b.CreateCall(exitGoroutineType, exitGoroutine, []llvm.Value{
 					c.dataPtrUndef,
 				}, "")
@@ -541,14 +541,14 @@ func (c *context) createGoroutineStartWrapper(fnType llvm.Type, fn llvm.Value, p
 		// Create the call.
 		b.CreateCall(fnType, fnPtr, params, "")
 
-		if c.Scheduler == "asyncify" {
+		if c.StackSwitching == "asyncify" {
 			b.CreateCall(exitGoroutineType, exitGoroutine, []llvm.Value{
 				c.dataPtrUndef,
 			}, "")
 		}
 	}
 
-	if c.Scheduler == "asyncify" {
+	if c.StackSwitching == "asyncify" {
 		b.CreateUnreachable()
 	} else {
 		// Finish the function. Every basic block must end in a terminator, and
