@@ -270,6 +270,8 @@ func Build(pkgName, outpath, tmpdir string, config *compileopts.Config) (*BuildR
 		TrimPath:        config.TrimPath(),
 
 		Scheduler:          config.Scheduler(),
+		ExecutionMode:      config.ExecutionMode(),
+		StackSwitching:     config.StackSwitching(),
 		AutomaticStackSize: config.AutomaticStackSize(),
 		DefaultStackSize:   config.StackSize(),
 		MaxStackAlloc:      config.MaxStackAlloc(),
@@ -1125,13 +1127,13 @@ func Build(pkgName, outpath, tmpdir string, config *compileopts.Config) (*BuildR
 			// Run wasm-opt for wasm binaries
 			optLevel, _, _ := config.OptLevel()
 			// At -O0 without asyncify wasm-opt does nothing but drop DWARF line rows.
-			needsWasmOpt := optLevel != "O0" || config.Scheduler() == "asyncify"
+			needsWasmOpt := optLevel != "O0" || config.StackSwitching() == "asyncify"
 			if arch, _, _ := strings.Cut(config.Triple(), "-"); arch == "wasm32" && needsWasmOpt {
 				opt := "-" + optLevel
 
 				var args []string
 
-				if config.Scheduler() == "asyncify" {
+				if config.StackSwitching() == "asyncify" {
 					args = append(args, "--asyncify")
 				}
 

@@ -1,4 +1,4 @@
-//go:build (scheduler.asyncify || scheduler.tasks || scheduler.cores) && (gc.conservative || gc.precise)
+//go:build (stack.asyncify || exec.single || exec.multicore || exec.workers) && (gc.conservative || gc.precise)
 
 package task
 

@@ -11,6 +11,7 @@
 	"rtlib": "compiler-rt",
 	"libc": "picolibc",
 	"default-stack-size": 16384,
+	"max-cores": 4,
 	"cflags": [
 		"-Werror",
 		"-fshort-enums",

@@ -284,11 +284,11 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	if windows || wasi {
 		r.skipTests("flag", "TestExitCode")
 	}
-	if windows && hasTag("scheduler.tasks") {
+	if windows && hasTag("exec.single") {
 		r.skipTests("context", "TestContextErrDoneRace")
 	}
-	// Flaky with threads and multi-core scheduling, see https://github.com/tinygo-org/tinygo/issues/6749.
-	if hasTag("scheduler.threads") || hasTag("scheduler.cores") {
+	// Flaky with workers and multi-core scheduling, see https://github.com/tinygo-org/tinygo/issues/6749.
+	if hasTag("exec.multicore") || hasTag("exec.workers") {
 		r.skipTests("iter", "TestPull", "TestPull2")
 	}
 	if baremetal || browser {
@@ -621,15 +621,9 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		r.skipTests("flag", "TestExitCode")
 		r.skipTests("math/rand", "TestDefaultRace")
 		r.skipTests("sync", "TestMutexMisuse")
-		if hasTag("scheduler.threads") {
-			// Timer and goroutine stress tests can exhaust macOS threads.
-			r.skipTests("internal/singleflight", "TestDoAndForgetUnsharedRace")
-			r.skipTests("time", "TestStopResult", "TestResetResult", "TestLongAdjustTimers")
-			r.skipTest("time", `^TestZeroTimer$/^impl=(func|cache)$`)
-		}
 	}
-	// This test can exhaust Boehm's mark stack or Darwin's thread limit.
-	if hasTag("gc.boehm") || (darwin && hasTag("scheduler.threads")) {
+	// This test can exhaust Boehm's mark stack.
+	if hasTag("gc.boehm") {
 		r.skipTests("internal/synctest", "TestWaitGroupManyBubbles")
 	}
 	blockGC := hasTag("gc.precise") || hasTag("gc.conservative")
