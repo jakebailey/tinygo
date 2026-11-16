@@ -1,4 +1,4 @@
-//go:build darwin && scheduler.threads
+//go:build darwin && exec.workers
 
 package runtime
 

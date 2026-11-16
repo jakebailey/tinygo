@@ -1,4 +1,4 @@
-//go:build (darwin || linux) && !baremetal && (amd64 || arm64) && scheduler.threads && (gc.conservative || gc.precise)
+//go:build (darwin || linux) && !baremetal && (amd64 || arm64) && exec.workers && (gc.conservative || gc.precise)
 
 package runtime
 

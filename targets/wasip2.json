@@ -11,7 +11,8 @@
 	"rtlib":         "compiler-rt",
 	"opt":           "s",
 	"gc":            "precise",
-	"scheduler":     "asyncify",
+	"scheduler":     "unified",
+	"stack-switching": "asyncify",
 	"default-stack-size": 65536,
 	"cflags": [
 		"-mbulk-memory",

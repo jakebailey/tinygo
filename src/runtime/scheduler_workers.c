@@ -17,10 +17,10 @@
 #include <unistd.h>
 
 #ifdef __linux__
-// BDWGC and the threads scheduler use the same signal.
+// BDWGC and the worker execution mode use the same signal.
 #define workerGCSignal (SIGRTMIN + 6)
 #else
-// macOS has no real-time signals. The threads scheduler uses SIGIO too.
+// macOS has no real-time signals. The worker execution mode uses SIGIO too.
 #define workerGCSignal SIGIO
 #endif
 
@@ -34,6 +34,12 @@ void *tinygo_worker_current(void) {
 // Implemented in Go.
 void tinygo_worker_gc_pause(void);
 void tinygo_worker_start(void *worker);
+
+// CPU profiler hooks, in src/runtime/cpuprof_darwin.c and cpuprof_linux.c.
+void tinygo_cpuprof_thread_exit(uintptr_t fn);
+#ifdef __linux__
+void tinygo_cpuprof_thread_start(void);
+#endif
 
 static void gc_signal_handler(int sig) {
     // The handler interrupts arbitrary code, including code that is about to
@@ -56,6 +62,10 @@ void tinygo_worker_gc_init(void) {
 // this process may run on.
 int tinygo_worker_init(void *worker, uintptr_t *mainStackSize) {
     current_worker = worker;
+
+#ifdef __linux__
+    tinygo_cpuprof_thread_start();
+#endif
 
     // The main thread stack grows on demand up to the stack limit.
     struct rlimit limit;
@@ -83,6 +93,9 @@ int tinygo_worker_init(void *worker, uintptr_t *mainStackSize) {
 
 static void *start_wrapper(void *worker) {
     current_worker = worker;
+#ifdef __linux__
+    tinygo_cpuprof_thread_start();
+#endif
     tinygo_worker_start(worker);
     return NULL;
 }
@@ -115,6 +128,7 @@ void *tinygo_worker_calloc(uintptr_t size) {
 
 // End the current worker thread. The worker is no longer in allWorkers.
 void tinygo_worker_exit(void *worker) {
+    tinygo_cpuprof_thread_exit(0);
     free(worker);
     pthread_exit(NULL);
 }
