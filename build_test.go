@@ -404,6 +404,10 @@ func TestBuild(t *testing.T) {
 						runTest("workers.go", options, t, nil, []string{"GOMAXPROCS=" + procs})
 					})
 				}
+				t.Run("lockosthread.go-GOMAXPROCS=1", func(t *testing.T) {
+					t.Parallel()
+					runTest("lockosthread.go", options, t, nil, []string{"GOMAXPROCS=1"})
+				})
 			})
 		}
 
