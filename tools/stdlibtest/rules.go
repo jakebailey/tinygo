@@ -662,18 +662,24 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 			"TestWaitGroupMovedBetweenBubblesWithNonZeroCount",
 		)
 	}
+	if linux && target.GOARCH == "386" {
+		// The HTTP case references unimplemented socketcall symbols.
+		r.skipPackage("testing/synctest")
+	}
 	// The skip output check starts a subprocess.
 	if !linux {
 		r.skipTests("testing/synctest", "TestSkip")
 	}
-	// These cases check caller locations.
-	r.skipTests("testing/synctest",
-		"TestFatal",
-		"TestError",
-		"TestVerboseError",
-		"TestVerboseSkip",
-		"TestHelper",
-	)
+	// These output checks need subprocesses and caller locations.
+	if !linux || !supportsCallerLocations(target) {
+		r.skipTests("testing/synctest",
+			"TestFatal",
+			"TestError",
+			"TestVerboseError",
+			"TestVerboseSkip",
+		)
+	}
+	r.skipTests("testing/synctest", "TestHelper")
 	// The HTTP case needs Transport.DialContext and ExpectContinueTimeout.
 	r.skipTests("testing/synctest", "TestHTTPTransport100Continue")
 
