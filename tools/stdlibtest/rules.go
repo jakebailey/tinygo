@@ -677,9 +677,9 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 			"TestError",
 			"TestVerboseError",
 			"TestVerboseSkip",
+			"TestHelper",
 		)
 	}
-	r.skipTests("testing/synctest", "TestHelper")
 	// The HTTP case needs Transport.DialContext and ExpectContinueTimeout.
 	r.skipTests("testing/synctest", "TestHTTPTransport100Continue")
 
