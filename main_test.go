@@ -636,10 +636,13 @@ func runTestWithConfig(name string, t *testing.T, options compileopts.Options, c
 	if config.EmulatorName() == "qemu-system-xtensa" {
 		actual = cleanESP32QEMUOutput(actual)
 	}
-	if name == "testing.go" || name == "testing-verbose.go" {
+	if name == "testing.go" || name == "testing-verbose.go" || name == "testing-bench.go" {
 		// Strip actual time.
 		re := regexp.MustCompile(`\([0-9]\.[0-9][0-9]s\)`)
 		actual = re.ReplaceAllLiteral(actual, []byte{'(', '0', '.', '0', '0', 's', ')'})
+		// Keep the output fixture usable on targets without caller metadata.
+		location := regexp.MustCompile(`(?m)^( +)testing(?:-(?:bench|verbose))?\.go:[0-9]+: `)
+		actual = location.ReplaceAll(actual, []byte("${1}"))
 	}
 
 	// Check whether the command ran successfully.

@@ -2,6 +2,20 @@ package main
 
 import "slices"
 
+// Keep this in sync with the build constraint in src/runtime/callers_framepointer.go.
+func supportsCallerLocations(target targetInfo) bool {
+	if slices.Contains(target.BuildTags, "scheduler.asyncify") ||
+		slices.Contains(target.BuildTags, "baremetal") ||
+		slices.Contains(target.BuildTags, "nintendoswitch") {
+		return false
+	}
+	switch target.GOARCH {
+	case "386", "amd64", "arm64":
+		return target.GOOS == "linux" || target.GOOS == "darwin"
+	}
+	return false
+}
+
 func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	hasTag := func(tag string) bool { return slices.Contains(target.BuildTags, tag) }
 	baremetal := hasTag("baremetal")
@@ -14,6 +28,7 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	wasip2 := hasTag("wasip2")
 	hosted := !wasm && !baremetal
 	linux := hosted && target.GOOS == "linux"
+	callerLocations := hosted && supportsCallerLocations(target)
 	darwin := hosted && target.GOOS == "darwin"
 	windows := hosted && target.GOOS == "windows"
 
@@ -41,21 +56,34 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	r.skipPackage("internal/types/errors")
 	// OID encoding and self-signed certificate tests fail.
 	r.skipPackage("crypto/x509")
-	if wasi {
-		r.skipTests("io",
-			"TestMultiReaderFlatten",
-			"TestMultiWriterSingleChainFlatten",
-			"TestMultiReaderFreesExhaustedReaders",
-			"TestMultiWriter_WriteStringSingleAlloc",
-			"TestPipeAllocations",
-		)
+	// The io and logging suites need caller locations or frame depth.
+	if callerLocations {
+		// Finalizing an exhausted reader can time out.
+		r.skipTests("io", "TestMultiReaderFreesExhaustedReaders")
+		// TinyGo exceeds the allocation budgets for these tests.
+		r.skipTests("log", "TestDiscard")
+		r.skipTests("log/slog", "TestJSONAllocs", "TestTextHandlerAlloc")
+		r.skipTest("log/slog", `^TestAlloc$/^(2_pairs|2_pairs_disabled_inline|9_kvs|pairs|attrs6|attrs9)$`)
+		if target.GOARCH == "386" {
+			// LLVM reports a base pointer and frame pointer conflict at link time.
+			r.skipPackage("log/slog")
+		}
 	} else {
-		r.skipPackage("io")
+		if wasi {
+			r.skipTests("io",
+				"TestMultiReaderFlatten",
+				"TestMultiWriterSingleChainFlatten",
+				"TestMultiReaderFreesExhaustedReaders",
+				"TestMultiWriter_WriteStringSingleAlloc",
+				"TestPipeAllocations",
+			)
+		} else {
+			r.skipPackage("io")
+		}
+		r.skipPackage("log")
+		r.skipPackage("log/slog")
+		r.skipPackage("testing/slogtest")
 	}
-	// The logging tests check the caller's file and line.
-	r.skipPackage("log")
-	r.skipPackage("log/slog")
-	r.skipPackage("testing/slogtest")
 	// Signal tests need signal_ignored and runtime_doAllThreadsSyscall.
 	r.skipPackage("os/signal")
 	// The plugin test programs fail to link libdl.
@@ -552,11 +580,6 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	if baremetal || windows || wasip2 {
 		r.skipTests("sync", "TestMutexMisuse")
 	}
-	r.skipTests("testing",
-		"TestTBHelper",
-		"TestTBHelperParallel",
-		"TestHelperRange",
-	)
 	r.skipTests("unicode/utf16", "TestAllocationsDecode")
 
 	r.skipTests("internal/zstd", "TestAlloc")
@@ -587,7 +610,9 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		r.skipTests("encoding/json", "TestHTTPDecoding")
 	}
 	// The warning for late flag definitions needs the caller's file and line.
-	r.skipTests("flag", "TestDefineAfterSet")
+	if !callerLocations {
+		r.skipTests("flag", "TestDefineAfterSet")
+	}
 	if qemu {
 		r.skipTests("flag", "TestExitCode")
 	}
@@ -597,6 +622,8 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	// These tests start subprocesses. macOS startProcess is a stub.
 	if darwin {
 		r.skipTests("flag", "TestExitCode")
+		r.skipTests("log", "TestCallDepth")
+		r.skipTests("log/slog", "TestCallDepthConnection")
 		r.skipTests("math/rand", "TestDefaultRace")
 		r.skipTests("sync", "TestMutexMisuse")
 		// Timer and goroutine stress tests can exhaust macOS threads.
@@ -620,18 +647,31 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 			"TestWaitGroupMovedBetweenBubblesWithNonZeroCount",
 		)
 	}
+	if linux && target.GOARCH == "386" {
+		// The HTTP case references unimplemented socketcall symbols.
+		r.skipPackage("testing/synctest")
+	}
 	// The skip output check starts a subprocess.
 	if !linux {
 		r.skipTests("testing/synctest", "TestSkip")
 	}
-	// These cases check caller locations.
-	r.skipTests("testing/synctest",
-		"TestFatal",
-		"TestError",
-		"TestVerboseError",
-		"TestVerboseSkip",
-		"TestHelper",
-	)
+	// Range-over-func bodies use $N closure names indistinguishable from
+	// ordinary closures.
+	r.skipTests("testing", "TestHelperRange")
+	// These output checks need subprocesses and caller locations.
+	if !linux || !supportsCallerLocations(target) {
+		r.skipTests("testing",
+			"TestTBHelper",
+			"TestTBHelperParallel",
+		)
+		r.skipTests("testing/synctest",
+			"TestFatal",
+			"TestError",
+			"TestVerboseError",
+			"TestVerboseSkip",
+			"TestHelper",
+		)
+	}
 	// The HTTP case needs Transport.DialContext and ExpectContinueTimeout.
 	r.skipTests("testing/synctest", "TestHTTPTransport100Continue")
 
