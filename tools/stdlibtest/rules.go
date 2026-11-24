@@ -32,6 +32,7 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	callerLocations := hosted && supportsCallerLocations(target)
 	darwin := hosted && target.GOOS == "darwin"
 	windows := hosted && target.GOOS == "windows"
+	subprocesses := linux || darwin
 
 	// Package exclusions
 	// Requires Unix sockets or socket-to-file conversion.
@@ -594,7 +595,7 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	r.skipTests("unicode/utf16", "TestAllocationsDecode")
 
 	r.skipTests("internal/zstd", "TestAlloc")
-	if !linux {
+	if !subprocesses {
 		// On bare metal, TestLarge also matches TestLargeXXHash.
 		r.skipTests("internal/zstd", "TestLarge")
 	}
@@ -630,12 +631,7 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	// Boehm does not reclaim unreachable timers and tickers in this test.
 	r.skipTests("time", "TestTimerGC")
 
-	// These tests start subprocesses. macOS startProcess is a stub.
 	if darwin {
-		r.skipTests("flag", "TestExitCode")
-		r.skipTests("log", "TestCallDepth")
-		r.skipTests("log/slog", "TestCallDepthConnection")
-		r.skipTests("math/rand", "TestDefaultRace")
 		r.skipTests("sync", "TestMutexMisuse")
 		// Timer and goroutine stress tests can exhaust macOS threads.
 		r.skipTests("internal/singleflight", "TestDoAndForgetUnsharedRace")
@@ -661,7 +657,7 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		r.skipTests("internal/mediatype", "TestAllocs")
 	}
 	// Bubble ownership checks start subprocesses.
-	if !linux {
+	if !subprocesses {
 		r.skipTests("internal/synctest",
 			"TestChannelMovedOutOfBubble",
 			"TestTimerFromInsideBubble",
@@ -675,14 +671,14 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		r.skipPackage("testing/synctest")
 	}
 	// The skip output check starts a subprocess.
-	if !linux {
+	if !subprocesses {
 		r.skipTests("testing/synctest", "TestSkip")
 	}
 	// Range-over-func bodies use $N closure names indistinguishable from
 	// ordinary closures.
 	r.skipTests("testing", "TestHelperRange")
 	// These output checks need subprocesses and caller locations.
-	if !linux || !supportsCallerLocations(target) {
+	if !subprocesses || !callerLocations {
 		r.skipTests("testing",
 			"TestTBHelper",
 			"TestTBHelperParallel",
