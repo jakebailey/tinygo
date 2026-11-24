@@ -275,6 +275,7 @@ func TestBuild(t *testing.T) {
 		"coreassign.go",
 		"coreswake.go",
 		"embed/",
+		"emptystring.go",
 		"finalizer.go",
 		"finalizerbits.go",
 		"finalizeridle.go",
@@ -303,6 +304,7 @@ func TestBuild(t *testing.T) {
 		"map.go",
 		"map_bigkey.go",
 		"math.go",
+		"mathbits.go",
 		"oldgo/",
 		"print.go",
 		"promoted.go",
@@ -1034,6 +1036,10 @@ func runPlatTests(options compileopts.Options, tests []string, t *testing.T) {
 		t.Run("filesystem.go", func(t *testing.T) {
 			t.Parallel()
 			runTest("filesystem.go", options, t, nil, nil)
+		})
+		t.Run("filechdir.go", func(t *testing.T) {
+			t.Parallel()
+			runTest("filechdir.go", options, t, nil, nil)
 		})
 	}
 	if options.Target == "" && (options.GOOS == "darwin" || options.GOOS == "linux") {

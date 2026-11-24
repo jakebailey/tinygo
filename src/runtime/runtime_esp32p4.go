@@ -5,10 +5,14 @@ package runtime
 import (
 	"device/esp"
 	"machine"
-	"runtime/volatile"
 )
 
 const numCPU = 2
+
+// Set (1) or clear (0) the FROM_CPU interrupt of the given core.
+func signalCore(core, value uint32) {
+	esp.HP_SYS.CPU_INTR_FROM_CPU[core].Set(value)
+}
 
 // numCPUInterrupts keeps the earlier P4 limit of CPU interrupts 1 through 47.
 const numCPUInterrupts = 48
@@ -65,9 +69,4 @@ func sleepTicks(d timeUnit) {
 
 	for ticks() < target && !sleepWoken(core) {
 	}
-}
-
-// interruptMap returns the interrupt matrix register of an interrupt source.
-func interruptMap(irq int) *volatile.Register32 {
-	return &esp.INTERRUPT_CORE0.CORE_0_INTR_MAP[irq]
 }
