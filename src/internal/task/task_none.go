@@ -55,3 +55,7 @@ func GoroutineStack() uintptr {
 	// No separate goroutine stack without a scheduler.
 	return 0
 }
+
+func StackTop() uintptr {
+	return 0
+}
