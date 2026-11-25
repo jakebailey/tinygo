@@ -48,14 +48,14 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	r.skipPackage("net/rpc")
 	// Tests assume runtime.Compiler is gc or gccgo, or pass it to the go command.
 	r.skipPackage("go/build")
-	// Go's map implementation needs internal/abi.MapType.
-	r.skipPackage("go/importer")
-	r.skipPackage("go/internal/gccgoimporter")
-	r.skipPackage("go/internal/gcimporter")
+	// go/build rejects TinyGo as a source importer compiler.
 	r.skipPackage("go/internal/srcimporter")
+	if !linux && !darwin && !windows {
+		r.skipTests("go/internal/gccgoimporter", "TestGoxImporter")
+	}
+	// importer.Default does not provide a TinyGo importer.
 	r.skipPackage("go/types")
-	r.skipPackage("hash/maphash")
-	r.skipPackage("internal/types/errors")
+	r.skipTests("internal/types/errors", "TestErrorCodeExamples")
 	// OID encoding and self-signed certificate tests fail.
 	r.skipPackage("crypto/x509")
 	// The io and logging suites need caller locations or frame depth.
@@ -138,8 +138,9 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	}
 	// The stock runtime tests need Go's atomic entry points and internal ABI types.
 	r.skipPackage("internal/runtime/atomic")
-	r.skipPackage("internal/runtime/maps")
 	r.skipPackage("internal/sync")
+	// Tests for Go's Swiss-table implementation.
+	r.skipPackage("internal/runtime/maps")
 	// The stock Linux syscall tests need Go's Syscall6 assembly.
 	r.skipPackage("internal/runtime/syscall/linux")
 	// Contains only cgo benchmarks.
@@ -407,6 +408,10 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		r.skipPackage("go/doc")
 		r.skipPackage("go/doc/comment")
 		r.skipPackage("go/format")
+		r.skipPackage("go/importer")
+		r.skipPackage("go/internal/gccgoimporter")
+		r.skipPackage("go/internal/gcimporter")
+		r.skipPackage("internal/types/errors")
 		r.skipPackage("html/template")
 		r.skipPackage("image")
 		r.skipPackage("internal/diff")
@@ -522,7 +527,6 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 
 	// TinyGo exceeds the upstream allocation budgets for these operations.
 	r.skipTests("bufio", "TestReadStringAllocs")
-	r.skipTests("bytes", "TestNewBufferShallow")
 	r.skipTests("crypto/ed25519", "TestAllocations")
 	r.skipTests("crypto/rand",
 		"TestAllocations",
@@ -543,6 +547,11 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	r.skipTests("encoding/gob", "TestCountDecodeMallocs")
 	r.skipTests("encoding/json/jsontext", "TestTokenStringAllocations")
 	r.skipTests("fmt", "TestCountMallocs")
+	r.skipTests("hash/maphash", "TestComparableAllocations")
+	if baremetal {
+		// Full smhasher tests exhaust baremetal RAM.
+		r.skipTests("hash/maphash", "TestSmhasher")
+	}
 	r.skipTests("math/big", "TestNewIntAllocs")
 	r.skipTests("mime", "TestLookupMallocs")
 	if (opts.mode == modeFull && !(hosted && !wasi)) || opts.mode == modeFast || wasm {
@@ -631,8 +640,6 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	if qemu {
 		r.skipTests("flag", "TestExitCode")
 	}
-	// Boehm does not reclaim unreachable timers and tickers in this test.
-	r.skipTests("time", "TestTimerGC")
 	// Wycheproof tests download their test vectors from proxy.golang.org.
 	for _, pkg := range []string{
 		"crypto/cipher", "crypto/dsa", "crypto/ecdh", "crypto/ecdsa", "crypto/ed25519",
