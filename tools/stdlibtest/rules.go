@@ -2,6 +2,20 @@ package main
 
 import "slices"
 
+// Keep this in sync with the build constraint in src/runtime/callers_framepointer.go.
+func supportsCallerLocations(target targetInfo) bool {
+	if slices.Contains(target.BuildTags, "scheduler.asyncify") ||
+		slices.Contains(target.BuildTags, "baremetal") ||
+		slices.Contains(target.BuildTags, "nintendoswitch") {
+		return false
+	}
+	switch target.GOARCH {
+	case "386", "amd64", "arm64":
+		return target.GOOS == "linux" || target.GOOS == "darwin"
+	}
+	return false
+}
+
 func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	hasTag := func(tag string) bool { return slices.Contains(target.BuildTags, tag) }
 	baremetal := hasTag("baremetal")
@@ -15,8 +29,10 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	wasip3 := hasTag("wasip3")
 	hosted := !wasm && !baremetal
 	linux := hosted && target.GOOS == "linux"
+	callerLocations := hosted && supportsCallerLocations(target)
 	darwin := hosted && target.GOOS == "darwin"
 	windows := hosted && target.GOOS == "windows"
+	subprocesses := linux || darwin
 
 	// Package exclusions
 	// Requires Unix sockets or socket-to-file conversion.
@@ -32,31 +48,44 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	r.skipPackage("net/rpc")
 	// Tests assume runtime.Compiler is gc or gccgo, or pass it to the go command.
 	r.skipPackage("go/build")
-	// Go's map implementation needs internal/abi.MapType.
-	r.skipPackage("go/importer")
-	r.skipPackage("go/internal/gccgoimporter")
-	r.skipPackage("go/internal/gcimporter")
+	// go/build rejects TinyGo as a source importer compiler.
 	r.skipPackage("go/internal/srcimporter")
+	if !linux && !darwin && !windows {
+		r.skipTests("go/internal/gccgoimporter", "TestGoxImporter")
+	}
+	// importer.Default does not provide a TinyGo importer.
 	r.skipPackage("go/types")
-	r.skipPackage("hash/maphash")
-	r.skipPackage("internal/types/errors")
+	r.skipTests("internal/types/errors", "TestErrorCodeExamples")
 	// OID encoding and self-signed certificate tests fail.
 	r.skipPackage("crypto/x509")
-	if wasi {
-		r.skipTests("io",
-			"TestMultiReaderFlatten",
-			"TestMultiWriterSingleChainFlatten",
-			"TestMultiReaderFreesExhaustedReaders",
-			"TestMultiWriter_WriteStringSingleAlloc",
-			"TestPipeAllocations",
-		)
+	// The io and logging suites need caller locations or frame depth.
+	if callerLocations {
+		// Finalizing an exhausted reader can time out.
+		r.skipTests("io", "TestMultiReaderFreesExhaustedReaders")
+		// TinyGo exceeds the allocation budgets for these tests.
+		r.skipTests("log", "TestDiscard")
+		r.skipTests("log/slog", "TestJSONAllocs", "TestTextHandlerAlloc")
+		r.skipTest("log/slog", `^TestAlloc$/^(2_pairs|2_pairs_disabled_inline|9_kvs|pairs|attrs6|attrs9)$`)
+		if target.GOARCH == "386" {
+			// LLVM reports a base pointer and frame pointer conflict at link time.
+			r.skipPackage("log/slog")
+		}
 	} else {
-		r.skipPackage("io")
+		if wasi {
+			r.skipTests("io",
+				"TestMultiReaderFlatten",
+				"TestMultiWriterSingleChainFlatten",
+				"TestMultiReaderFreesExhaustedReaders",
+				"TestMultiWriter_WriteStringSingleAlloc",
+				"TestPipeAllocations",
+			)
+		} else {
+			r.skipPackage("io")
+		}
+		r.skipPackage("log")
+		r.skipPackage("log/slog")
+		r.skipPackage("testing/slogtest")
 	}
-	// The logging tests check the caller's file and line.
-	r.skipPackage("log")
-	r.skipPackage("log/slog")
-	r.skipPackage("testing/slogtest")
 	// Unix signal runtime support is enabled for Linux stdlib tests.
 	if !linux {
 		r.skipPackage("os/signal")
@@ -109,8 +138,9 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	}
 	// The stock runtime tests need Go's atomic entry points and internal ABI types.
 	r.skipPackage("internal/runtime/atomic")
-	r.skipPackage("internal/runtime/maps")
 	r.skipPackage("internal/sync")
+	// Tests for Go's Swiss-table implementation.
+	r.skipPackage("internal/runtime/maps")
 	// The stock Linux syscall tests need Go's Syscall6 assembly.
 	r.skipPackage("internal/runtime/syscall/linux")
 	// Contains only cgo benchmarks.
@@ -381,6 +411,10 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		r.skipPackage("go/doc")
 		r.skipPackage("go/doc/comment")
 		r.skipPackage("go/format")
+		r.skipPackage("go/importer")
+		r.skipPackage("go/internal/gccgoimporter")
+		r.skipPackage("go/internal/gcimporter")
+		r.skipPackage("internal/types/errors")
 		r.skipPackage("html/template")
 		r.skipPackage("image")
 		r.skipPackage("internal/diff")
@@ -515,6 +549,11 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	r.skipTests("encoding/gob", "TestCountDecodeMallocs")
 	r.skipTests("encoding/json/jsontext", "TestTokenStringAllocations")
 	r.skipTests("fmt", "TestCountMallocs")
+	r.skipTests("hash/maphash", "TestComparableAllocations")
+	if baremetal {
+		// Full smhasher tests exhaust baremetal RAM.
+		r.skipTests("hash/maphash", "TestSmhasher")
+	}
 	r.skipTests("math/big", "TestNewIntAllocs")
 	r.skipTests("mime", "TestLookupMallocs")
 	if opts.mode == modeFull || opts.mode == modeFast || wasm {
@@ -567,15 +606,10 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	if baremetal || windows || wasip2 {
 		r.skipTests("sync", "TestMutexMisuse")
 	}
-	r.skipTests("testing",
-		"TestTBHelper",
-		"TestTBHelperParallel",
-		"TestHelperRange",
-	)
 	r.skipTests("unicode/utf16", "TestAllocationsDecode")
 
 	r.skipTests("internal/zstd", "TestAlloc")
-	if !linux {
+	if !subprocesses {
 		// On bare metal, TestLarge also matches TestLargeXXHash.
 		r.skipTests("internal/zstd", "TestLarge")
 	}
@@ -602,17 +636,14 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		r.skipTests("encoding/json", "TestHTTPDecoding")
 	}
 	// The warning for late flag definitions needs the caller's file and line.
-	r.skipTests("flag", "TestDefineAfterSet")
+	if !callerLocations {
+		r.skipTests("flag", "TestDefineAfterSet")
+	}
 	if qemu {
 		r.skipTests("flag", "TestExitCode")
 	}
-	// Boehm does not reclaim unreachable timers and tickers in this test.
-	r.skipTests("time", "TestTimerGC")
 
-	// These tests start subprocesses. macOS startProcess is a stub.
 	if darwin {
-		r.skipTests("flag", "TestExitCode")
-		r.skipTests("math/rand", "TestDefaultRace")
 		r.skipTests("sync", "TestMutexMisuse")
 		// Timer and goroutine stress tests can exhaust macOS threads.
 		r.skipTests("internal/singleflight", "TestDoAndForgetUnsharedRace")
@@ -638,7 +669,7 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 		r.skipTests("internal/mediatype", "TestAllocs")
 	}
 	// Bubble ownership checks start subprocesses.
-	if !linux {
+	if !subprocesses {
 		r.skipTests("internal/synctest",
 			"TestChannelMovedOutOfBubble",
 			"TestTimerFromInsideBubble",
@@ -647,18 +678,31 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 			"TestWaitGroupMovedBetweenBubblesWithNonZeroCount",
 		)
 	}
+	if linux && target.GOARCH == "386" {
+		// The HTTP case references unimplemented socketcall symbols.
+		r.skipPackage("testing/synctest")
+	}
 	// The skip output check starts a subprocess.
-	if !linux {
+	if !subprocesses {
 		r.skipTests("testing/synctest", "TestSkip")
 	}
-	// These cases check caller locations.
-	r.skipTests("testing/synctest",
-		"TestFatal",
-		"TestError",
-		"TestVerboseError",
-		"TestVerboseSkip",
-		"TestHelper",
-	)
+	// Range-over-func bodies use $N closure names indistinguishable from
+	// ordinary closures.
+	r.skipTests("testing", "TestHelperRange")
+	// These output checks need subprocesses and caller locations.
+	if !subprocesses || !callerLocations {
+		r.skipTests("testing",
+			"TestTBHelper",
+			"TestTBHelperParallel",
+		)
+		r.skipTests("testing/synctest",
+			"TestFatal",
+			"TestError",
+			"TestVerboseError",
+			"TestVerboseSkip",
+			"TestHelper",
+		)
+	}
 	// The HTTP case needs Transport.DialContext and ExpectContinueTimeout.
 	r.skipTests("testing/synctest", "TestHTTPTransport100Continue")
 

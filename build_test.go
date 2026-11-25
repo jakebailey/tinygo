@@ -22,6 +22,104 @@ import (
 	"tinygo.org/x/go-llvm"
 )
 
+func TestHostedCaller(t *testing.T) {
+	t.Parallel()
+	switch runtime.GOOS {
+	case "linux", "darwin":
+	default:
+		t.Skip("hosted caller metadata is unavailable")
+	}
+	switch runtime.GOARCH {
+	case "386", "amd64", "arm64":
+	default:
+		t.Skip("hosted caller metadata is unavailable")
+	}
+
+	baseSource := `package main
+import "runtime"
+
+//go:noinline
+func check() {
+	pc, file, line, ok := runtime.Caller(0)
+	if !ok || file == "" || line != 6 {
+		println(file, line, ok)
+		panic("invalid caller location")
+	}
+	fn := runtime.FuncForPC(pc)
+	if fn == nil || fn.Name() != "main.check" || fn.Entry() == 0 || fn.Entry() > pc {
+		panic("invalid caller function")
+	}
+	var pcs [2]uintptr
+	n := runtime.Callers(0, pcs[:])
+	frames := runtime.CallersFrames(pcs[:n])
+	first, more := frames.Next()
+	second, _ := frames.Next()
+	if first.Function != "runtime.Callers" || !more || second.Function != "main.check" {
+		panic("invalid caller frames")
+	}
+}
+`
+	for _, tc := range []struct {
+		scheduler string
+		mainBody  string
+	}{
+		{
+			scheduler: "threads",
+			mainBody: `func main() {
+	check()
+	done := make(chan struct{})
+	go func() {
+		check()
+		close(done)
+	}()
+	<-done
+}
+`,
+		},
+		{
+			scheduler: "tasks",
+			mainBody: `func main() {
+	check()
+	done := make(chan struct{})
+	go func() {
+		check()
+		close(done)
+	}()
+	<-done
+}
+`,
+		},
+		{
+			scheduler: "none",
+			mainBody: `func main() {
+	check()
+}
+`,
+		},
+	} {
+		t.Run("scheduler="+tc.scheduler, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "main.go")
+			if err := os.WriteFile(path, []byte(baseSource+tc.mainBody), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			options := optionsFromOSARCH(runtime.GOOS+"/"+runtime.GOARCH, sema)
+			options.Scheduler = tc.scheduler
+			config, err := builder.NewConfig(&options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var output bytes.Buffer
+			_, err = buildAndRun(path, config, &output, nil, nil, 2*time.Minute, func(cmd *exec.Cmd, result *builder.BuildResult) error {
+				return cmd.Run()
+			})
+			if err != nil {
+				t.Fatalf("caller lookup failed: %v\n%s", err, output.String())
+			}
+		})
+	}
+}
+
 func TestReflectMethodReferences(t *testing.T) {
 	t.Parallel()
 
