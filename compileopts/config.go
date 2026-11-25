@@ -34,7 +34,7 @@ const MaxTypePointerDepth = 5
 // library path in advance in several places).
 var libVersions = map[string]int{
 	"musl":             4,
-	"bdwgc":            5,
+	"bdwgc":            6,
 	"picolibc":         4,
 	"wasmbuiltins":     1,
 	"compiler-rt":      2,
