@@ -582,11 +582,6 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	if baremetal || windows || wasip2 {
 		r.skipTests("sync", "TestMutexMisuse")
 	}
-	r.skipTests("testing",
-		"TestTBHelper",
-		"TestTBHelperParallel",
-		"TestHelperRange",
-	)
 	r.skipTests("unicode/utf16", "TestAllocationsDecode")
 
 	r.skipTests("internal/zstd", "TestAlloc")
@@ -670,8 +665,15 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	if !linux {
 		r.skipTests("testing/synctest", "TestSkip")
 	}
+	// Range-over-func bodies use $N closure names indistinguishable from
+	// ordinary closures.
+	r.skipTests("testing", "TestHelperRange")
 	// These output checks need subprocesses and caller locations.
 	if !linux || !supportsCallerLocations(target) {
+		r.skipTests("testing",
+			"TestTBHelper",
+			"TestTBHelperParallel",
+		)
 		r.skipTests("testing/synctest",
 			"TestFatal",
 			"TestError",
