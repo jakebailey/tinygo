@@ -1,5 +1,9 @@
 package runtime
 
+func HashBytes(p []byte, seed uint64) uint64 {
+	return hashBytes(p, seed)
+}
+
 // HeapTimer and TimerHeap expose the timer heap to the runtime_test package.
 type HeapTimer = timer
 
