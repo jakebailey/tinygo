@@ -22,6 +22,7 @@ import "C"
 
 // int headerfunc(int a) { return a + 1; }
 // static int headerfunc_static(int a) { return a - 1; }
+// static int __attribute__((used)) headerfunc_used(int a) { return a + 2; }
 import "C"
 
 import (
@@ -66,6 +67,9 @@ func main() {
 	// functions in the header C snippet
 	println("headerfunc:", C.headerfunc(5))
 	println("static headerfunc:", C.headerfunc_static(5))
+	if C.headerfunc_used(5) != 7 {
+		panic("unexpected headerfunc_used result")
+	}
 	headerfunc_2()
 
 	// equivalent types

@@ -251,7 +251,9 @@ func getLifetimeEndFunc(mod llvm.Module) (llvm.Type, llvm.Value) {
 func AppendToGlobal(mod llvm.Module, globalName string, values ...llvm.Value) {
 	// Read the existing values in the llvm.used array (if it exists).
 	var usedValues []llvm.Value
+	var section string
 	if used := mod.NamedGlobal(globalName); !used.IsNil() {
+		section = used.Section()
 		usedInitializer := used.Initializer()
 		num := usedInitializer.Type().ArrayLength()
 		for i := range num {
@@ -273,6 +275,12 @@ func AppendToGlobal(mod llvm.Module, globalName string, values ...llvm.Value) {
 	used := llvm.AddGlobal(mod, usedInitializer.Type(), globalName)
 	used.SetInitializer(usedInitializer)
 	used.SetLinkage(llvm.AppendingLinkage)
+	if section == "" && (globalName == "llvm.used" || globalName == "llvm.compiler.used") {
+		section = "llvm.metadata"
+	}
+	if section != "" {
+		used.SetSection(section)
+	}
 }
 
 // RemoveFromGlobal removes values matching the predicate from an appending
