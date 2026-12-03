@@ -3,6 +3,7 @@ package runtime_test
 import (
 	"maps"
 	"math"
+	"runtime"
 	"strconv"
 	"testing"
 )
@@ -211,5 +212,36 @@ func TestMapCloneAllocs(t *testing.T) {
 	})
 	if allocs != 2 {
 		t.Errorf("got %v allocations for maps.Clone, want 2", allocs)
+	}
+}
+
+func TestHashBytes(t *testing.T) {
+	const seed1 = 0x123456789abcdef0
+	const seed2 = 0xfedcba989abcdef0
+
+	if runtime.HashBytes(nil, seed1) != runtime.HashBytes([]byte{}, seed1) {
+		t.Fatalf("nil and empty slice hashes differ")
+	}
+	if runtime.HashBytes(nil, seed1) == runtime.HashBytes(nil, seed2) {
+		t.Fatalf("empty hash ignores upper seed bits")
+	}
+
+	lengths := []int{1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 24, 31, 32, 33, 64, 128}
+	for _, n := range lengths {
+		buf := make([]byte, n)
+		for i := range buf {
+			buf[i] = byte(i*31 + 7)
+		}
+		base := runtime.HashBytes(buf, seed1)
+		if base == runtime.HashBytes(buf, seed2) {
+			t.Fatalf("len=%d: hash ignores upper seed bits", n)
+		}
+		for i := range buf {
+			buf[i] ^= 1
+			if runtime.HashBytes(buf, seed1) == base {
+				t.Fatalf("len=%d: flipping byte %d did not change hash", n, i)
+			}
+			buf[i] ^= 1
+		}
 	}
 }

@@ -1,7 +1,7 @@
-//go:build (!wasip1 && !runtime_memhash_tsip && !runtime_memhash_leveldb) || (wasip1 && runtime_memhash_fnv)
+//go:build (avr && !runtime_memhash_wyhash) || runtime_memhash_fnv
 
-// This is the default for all targets except WASI, unless a more specific build
-// tag is set.
+// This is the default for AVR, and can be selected on other targets with the
+// runtime_memhash_fnv build tag.
 
 package runtime
 
@@ -21,14 +21,17 @@ func hash32(ptr unsafe.Pointer, n, seed uintptr) uint32 {
 	return result
 }
 
-// Also a FNV-1a hash.
-func hash64(ptr unsafe.Pointer, n, seed uintptr) uint64 {
+func hashBytes(p []byte, seed uint64) uint64 {
 	var result uint64 = 14695981039346656037 // FNV offset basis
-	result ^= uint64(seed)
-	for i := uintptr(0); i < n; i++ {
-		c := *(*uint8)(unsafe.Add(ptr, i))
+	result ^= seed
+	for _, c := range p {
 		result ^= uint64(c)     // XOR with byte
 		result *= 1099511628211 // FNV prime
 	}
 	return result
+}
+
+// Also a FNV-1a hash.
+func hash64(ptr unsafe.Pointer, n, seed uintptr) uint64 {
+	return hashBytes(unsafe.Slice((*byte)(ptr), n), uint64(seed))
 }
