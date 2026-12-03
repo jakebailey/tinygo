@@ -85,8 +85,11 @@ type common struct {
 
 	cleanupStarted atomic.Bool
 
-	helpers    map[uintptr]struct{}
-	isSynctest bool
+	helpers     map[string]struct{}
+	creator     []uintptr
+	cleanupName string
+	cleanupPc   []uintptr
+	isSynctest  bool
 
 	tempDir    string
 	tempDirErr error
@@ -306,27 +309,40 @@ func (c *common) logFrame() runtime.Frame {
 		return runtime.Frame{}
 	}
 	frames := runtime.CallersFrames(pcs[:n])
-	first, more := nextTestFrame(frames)
-	frame := first
 	c = c.helperOwner()
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	for {
-		if _, helper := c.helpers[frame.Entry]; !helper {
+	defer func() {
+		c.mu.Unlock()
+	}()
+	var first, prev, frame runtime.Frame
+	for more := true; more; prev = frame {
+		frame, more = nextTestFrame(frames)
+		if frame.Function == "" {
+			break
+		}
+		if c.cleanupName != "" && frame.Function == c.cleanupName {
+			frames = runtime.CallersFrames(c.cleanupPc)
+			continue
+		}
+		if first.PC == 0 {
+			first = frame
+		}
+		if frame.Function == "testing.tRunner" || frame.Function == "(*testing.B).runN" {
+			if c.level > 1 && len(c.creator) > 0 && c.parent != nil {
+				frames = runtime.CallersFrames(c.creator)
+				parent := c.parent
+				c.mu.Unlock()
+				c = parent
+				c.mu.Lock()
+				continue
+			}
+			return prev
+		}
+		if _, helper := c.helpers[frame.Function]; !helper {
 			return frame
 		}
-		if !more {
-			return first
-		}
-		next, hasNext := nextTestFrame(frames)
-		switch next.Function {
-		case "testing.tRunner", "(*testing.B).runN":
-			return frame
-		case "":
-			return first
-		}
-		frame, more = next, hasNext
 	}
+	return first
 }
 
 func nextTestFrame(frames *runtime.Frames) (runtime.Frame, bool) {
@@ -426,16 +442,16 @@ func (c *common) Helper() {
 		return
 	}
 	frame, _ := nextTestFrame(runtime.CallersFrames(pcs[:n]))
-	if frame.Entry == 0 {
+	if frame.Function == "" {
 		return
 	}
 	c = c.helperOwner()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.helpers == nil {
-		c.helpers = make(map[uintptr]struct{})
+		c.helpers = make(map[string]struct{})
 	}
-	c.helpers[frame.Entry] = struct{}{}
+	c.helpers[frame.Function] = struct{}{}
 }
 
 func (c *common) helperOwner() *common {
@@ -445,11 +461,42 @@ func (c *common) helperOwner() *common {
 	return c
 }
 
+func callerName(skip int) string {
+	var pcs [2]uintptr
+	n := runtime.Callers(skip+2, pcs[:])
+	if n == 0 {
+		return ""
+	}
+	frame, _ := nextTestFrame(runtime.CallersFrames(pcs[:n]))
+	return frame.Function
+}
+
 // Cleanup registers a function to be called when the test (or subtest) and all its
 // subtests complete. Cleanup functions will be called in last added,
 // first called order.
 func (c *common) Cleanup(f func()) {
-	c.cleanups = append(c.cleanups, f)
+	var pc [32]uintptr
+	n := runtime.Callers(2, pc[:])
+	if n == 0 {
+		c.cleanups = append(c.cleanups, f)
+		return
+	}
+	cleanupPc := append([]uintptr(nil), pc[:n]...)
+	fn := func() {
+		defer func() {
+			c.mu.Lock()
+			c.cleanupName = ""
+			c.cleanupPc = nil
+			c.mu.Unlock()
+		}()
+		name := callerName(0)
+		c.mu.Lock()
+		c.cleanupName = name
+		c.cleanupPc = cleanupPc
+		c.mu.Unlock()
+		f()
+	}
+	c.cleanups = append(c.cleanups, fn)
 }
 
 // Context returns a context that is canceled just before
@@ -880,6 +927,14 @@ func (t *T) Run(name string, f func(t *T)) bool {
 		return true
 	}
 
+	var creator []uintptr
+	if t.level > 0 {
+		var pc [32]uintptr
+		if n := runtime.Callers(2, pc[:]); n > 0 {
+			creator = append([]uintptr(nil), pc[:n]...)
+		}
+	}
+
 	// Create a subtest.
 	ctx, cancelCtx := context.WithCancel(context.Background())
 	sub := T{
@@ -888,6 +943,7 @@ func (t *T) Run(name string, f func(t *T)) bool {
 			name:            testName,
 			parent:          &t.common,
 			level:           t.level + 1,
+			creator:         creator,
 			ctx:             ctx,
 			cancelCtx:       cancelCtx,
 			barrier:         make(chan struct{}),
