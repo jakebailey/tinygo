@@ -27,7 +27,7 @@ func hash32(ptr unsafe.Pointer, n, seed uintptr) uint32 {
 
 	b := unsafe.Slice((*byte)(ptr), n)
 
-	h := uint32(lseed^seed) ^ uint32(uint(len(b))*uint(m))
+	h := (uint32(lseed) ^ uint32(seed)) ^ (uint32(len(b)) * uint32(m))
 
 	for ; len(b) >= 4; b = b[4:] {
 		h += byteorder.LEUint32(b)
