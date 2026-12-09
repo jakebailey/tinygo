@@ -20,6 +20,64 @@ void tinygo_sigpanic(void);
 // Set by the signal handler before redirecting to tinygo_sigpanic.
 int tinygo_caught_signal;
 
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
+extern const uint8_t tinygo_llvm_faultmaps[] __asm__("__LLVM_FaultMaps") __attribute__((weak));
+
+// Look up a faulting PC in LLVM's FaultMap section (version 1).
+// Returns the handler PC if found, or 0 otherwise.
+static uintptr_t lookup_faultmap_handler(uintptr_t pc) {
+	const uint8_t *p = tinygo_llvm_faultmaps;
+	if (p == NULL || p[0] != 1) {
+		return 0;
+	}
+	uint32_t num_funcs = 0;
+	memcpy(&num_funcs, p + 4, sizeof(num_funcs));
+	p += 8;
+	for (uint32_t i = 0; i < num_funcs; i++) {
+		uint64_t fn_addr = 0;
+		uint32_t num_faults = 0;
+		memcpy(&fn_addr, p, sizeof(fn_addr));
+		memcpy(&num_faults, p + 8, sizeof(num_faults));
+		p += 16;
+		if (pc >= (uintptr_t)fn_addr) {
+			for (uint32_t j = 0; j < num_faults; j++) {
+				uint32_t fault_off = 0;
+				uint32_t handler_off = 0;
+				memcpy(&fault_off, p + (size_t)j * 12 + 4, sizeof(fault_off));
+				memcpy(&handler_off, p + (size_t)j * 12 + 8, sizeof(handler_off));
+				if ((uintptr_t)fn_addr + fault_off == pc) {
+					return (uintptr_t)fn_addr + handler_off;
+				}
+			}
+		}
+		p += (size_t)num_faults * 12;
+	}
+	return 0;
+}
+
+static int redirect_to_faultmap_handler(int sig, ucontext_t *uctx) {
+	if (sig != SIGSEGV && sig != SIGBUS) {
+		return 0;
+	}
+	uintptr_t pc = 0;
+#if __x86_64__
+	pc = uctx->uc_mcontext.gregs[REG_RIP];
+#elif __aarch64__
+	pc = uctx->uc_mcontext.pc;
+#endif
+	uintptr_t handler = lookup_faultmap_handler(pc);
+	if (handler == 0) {
+		return 0;
+	}
+#if __x86_64__
+	uctx->uc_mcontext.gregs[REG_RIP] = handler;
+#elif __aarch64__
+	uctx->uc_mcontext.pc = handler;
+#endif
+	return 1;
+}
+#endif
+
 // Whether sigpanic-based recovery is supported for the current
 // architecture. Set to 0 on architectures where we can't reliably
 // modify the ucontext to redirect execution.
@@ -90,20 +148,23 @@ static int redirect_to_sigpanic(int sig, ucontext_t *uctx) {
 static void signal_handler(int sig, siginfo_t *info, void *context) {
 	ucontext_t* uctx = context;
 
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
+	if (redirect_to_faultmap_handler(sig, uctx)) {
+		return;
+	}
+#endif
+
 	// Try to redirect to sigpanic for a recoverable panic.
 	if (redirect_to_sigpanic(sig, uctx)) {
-		// Re-register the signal handler since SA_RESETHAND cleared it.
-		// We need it active in case the sigpanic itself faults (e.g.,
-		// stack overflow during panic).
-		struct sigaction act;
-		memset(&act, 0, sizeof(act));
-		act.sa_flags = SA_SIGINFO | SA_RESETHAND;
-		act.sa_sigaction = &signal_handler;
-		sigaction(sig, &act, NULL);
 		return; // return from signal handler; execution resumes at sigpanic
 	}
 
-	// Fallback: extract the faulting address and call the fatal handler.
+	// Fallback: reset handler to default so re-raising terminates, then
+	// extract the faulting address and call the fatal handler.
+	struct sigaction dact;
+	memset(&dact, 0, sizeof(dact));
+	dact.sa_handler = SIG_DFL;
+	sigaction(sig, &dact, NULL);
 	uintptr_t addr = 0;
 	#if __APPLE__
 		#if __arm64__
@@ -133,9 +194,8 @@ static void signal_handler(int sig, siginfo_t *info, void *context) {
 
 void tinygo_register_fatal_signals(void) {
 	struct sigaction act = { 0 };
-	// SA_SIGINFO:   we want the 2 extra parameters
-	// SA_RESETHAND: only catch the signal once (the handler will re-raise the signal)
-	act.sa_flags = SA_SIGINFO | SA_RESETHAND;
+	// SA_SIGINFO provides the ucontext_t needed to inspect and redirect PC.
+	act.sa_flags = SA_SIGINFO;
 	act.sa_sigaction = &signal_handler;
 
 	// Register the signal handler for common issues. There are more signals,

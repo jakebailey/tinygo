@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/tinygo-org/tinygo/compileopts"
 	"github.com/tinygo-org/tinygo/internal/llvmutil"
@@ -284,7 +285,14 @@ type phiNode struct {
 // NewTargetMachine returns a new llvm.TargetMachine based on the passed-in
 // configuration. It is used by the compiler and is needed for machine code
 // emission.
+var enableImplicitNullChecksOnce sync.Once
+
 func NewTargetMachine(config *Config) (llvm.TargetMachine, error) {
+	if config.UseImplicitNullChecks() {
+		enableImplicitNullChecksOnce.Do(func() {
+			llvm.ParseCommandLineOptions([]string{"tinygo", "-enable-implicit-null-checks"}, "")
+		})
+	}
 	target, err := llvm.GetTargetFromTriple(config.Triple)
 	if err != nil {
 		return llvm.TargetMachine{}, err

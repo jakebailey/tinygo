@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"go/token"
 	"go/types"
+	"strings"
 
 	"golang.org/x/tools/go/ssa"
 	"tinygo.org/x/go-llvm"
@@ -267,6 +268,18 @@ func (b *builder) recordBranchNonNil(block *ssa.BasicBlock) {
 	}
 }
 
+// UseImplicitNullChecks reports whether LLVM's ImplicitNullChecks pass should
+// fold nil checks into faulting memory operations on this target.
+func (c *Config) UseImplicitNullChecks() bool {
+	if c.BuildMode != "" && c.BuildMode != "default" {
+		return false
+	}
+	if c.GOARCH != "amd64" && c.GOARCH != "arm64" {
+		return false
+	}
+	return c.GOOS == "linux" && strings.Contains(c.Triple, "-linux-")
+}
+
 func (b *builder) createNilCheckPointer(ptr llvm.Value, blockPrefix string) {
 	// Compare against nil.
 	// We previously used a hack to make sure this wouldn't break escape
@@ -277,7 +290,10 @@ func (b *builder) createNilCheckPointer(ptr llvm.Value, blockPrefix string) {
 	isnil := b.CreateICmp(llvm.IntEQ, ptr, nilptr, "")
 
 	// Emit the nil check in IR.
-	b.createRuntimeAssert(isnil, blockPrefix, "nilPanic")
+	br := b.createRuntimeAssert(isnil, blockPrefix, "nilPanic")
+	if !br.IsNil() && b.Config.UseImplicitNullChecks() {
+		br.SetMetadata(b.ctx.MDKindID("make.implicit"), b.ctx.MDNode(nil))
+	}
 }
 
 // createNegativeShiftCheck creates an assertion that panics if the given shift value is negative.
@@ -308,14 +324,14 @@ func (b *builder) createDivideByZeroCheck(y llvm.Value) {
 
 // createRuntimeAssert is a common function to create a new branch on an assert
 // bool, calling an assert func if the assert value is true (1).
-func (b *builder) createRuntimeAssert(assert llvm.Value, blockPrefix, assertFunc string) {
+func (b *builder) createRuntimeAssert(assert llvm.Value, blockPrefix, assertFunc string) llvm.Value {
 	// Check whether we can resolve this check at compile time.
 	if !assert.IsAConstantInt().IsNil() {
 		val := assert.ZExtValue()
 		if val == 0 {
 			// Everything is constant so the check does not have to be emitted
 			// in IR. This avoids emitting some redundant IR.
-			return
+			return llvm.Value{}
 		}
 	}
 
@@ -324,10 +340,11 @@ func (b *builder) createRuntimeAssert(assert llvm.Value, blockPrefix, assertFunc
 	b.currentBlockInfo.exit = nextBlock // adjust outgoing block for phi nodes
 
 	// Now branch to the out-of-bounds or the regular block.
-	b.CreateCondBr(assert, faultBlock, nextBlock)
+	br := b.CreateCondBr(assert, faultBlock, nextBlock)
 
 	// Ok: assert didn't trigger so continue normally.
 	b.SetInsertPointAtEnd(nextBlock)
+	return br
 }
 
 func (b *builder) getRuntimeAssertBlock(blockPrefix, assertFunc string) llvm.BasicBlock {

@@ -765,6 +765,9 @@ func Build(pkgName, outpath, tmpdir string, config *compileopts.Config) (*BuildR
 					return err
 				}
 			}
+			if compilerConfig.UseImplicitNullChecks() {
+				mod.SetInlineAsm(".weak __LLVM_FaultMaps\n")
+			}
 			return nil
 		},
 	}
@@ -996,6 +999,9 @@ func Build(pkgName, outpath, tmpdir string, config *compileopts.Config) (*BuildR
 			}
 			ldflags = append(ldflags, "-mllvm", "-mcpu="+config.CPU())
 			ldflags = append(ldflags, "-mllvm", "-mattr="+config.Features()) // needed for MIPS softfloat
+			if compilerConfig.UseImplicitNullChecks() {
+				ldflags = append(ldflags, "-mllvm", "-enable-implicit-null-checks")
+			}
 			switch config.LinkerFlavor() {
 			case "coff":
 				// Options for driving ld.lld in PE/COFF mode.
