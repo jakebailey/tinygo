@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"go/types"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -1013,7 +1014,11 @@ func testCompilePackageWithDebug(t *testing.T, options *compileopts.Options, fil
 	defer machine.Dispose()
 
 	// Load entire program AST into memory.
-	lprogram, err := loader.Load(config, "./testdata/"+file, types.Config{
+	path := file
+	if !filepath.IsAbs(path) {
+		path = "./testdata/" + file
+	}
+	lprogram, err := loader.Load(config, path, types.Config{
 		Sizes: Sizes(machine),
 	})
 	if err != nil {
@@ -1123,6 +1128,63 @@ func TestReflectMethodRetentionMarkers(t *testing.T) {
 	}
 	if wrappers == 0 {
 		t.Fatal("no reflection wrappers were compiled")
+	}
+}
+
+func TestImplicitNullChecksMetadata(t *testing.T) {
+	const src = `package main
+
+//go:noinline
+func deref(p *int) int {
+	return *p
+}
+
+func main() {
+	x := 1
+	_ = deref(&x)
+}
+`
+	srcPath := filepath.Join(t.TempDir(), "main.go")
+	if err := os.WriteFile(srcPath, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		options *compileopts.Options
+		want    bool
+	}{
+		{"linux-amd64", &compileopts.Options{GOOS: "linux", GOARCH: "amd64"}, true},
+		{"linux-arm64", &compileopts.Options{GOOS: "linux", GOARCH: "arm64"}, true},
+		{"wasm", &compileopts.Options{Target: "wasm"}, false},
+		{"uefi-amd64", &compileopts.Options{Target: "uefi-amd64"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mod, errs := testCompilePackage(t, tc.options, srcPath)
+			if len(errs) != 0 {
+				t.Fatal(errs)
+			}
+			defer mod.Dispose()
+
+			fn := mod.NamedFunction("main.deref")
+			if fn.IsNil() {
+				t.Fatal("missing main.deref")
+			}
+			got := strings.Contains(fn.String(), "!make.implicit")
+			if got != tc.want {
+				t.Errorf("%s: !make.implicit present = %v, want %v\n%s", tc.name, got, tc.want, fn.String())
+			}
+		})
+	}
+
+	cfg := &Config{
+		GOOS:      "linux",
+		GOARCH:    "amd64",
+		Triple:    "x86_64-unknown-linux-gnu",
+		BuildMode: "c-shared",
+	}
+	if cfg.UseImplicitNullChecks() {
+		t.Error("UseImplicitNullChecks() = true for c-shared buildmode, want false")
 	}
 }
 
