@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"go/types"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -977,7 +978,11 @@ func testCompilePackageWithDebug(t *testing.T, options *compileopts.Options, fil
 	defer machine.Dispose()
 
 	// Load entire program AST into memory.
-	lprogram, err := loader.Load(config, "./testdata/"+file, types.Config{
+	pkgPath := file
+	if !filepath.IsAbs(file) {
+		pkgPath = "./testdata/" + file
+	}
+	lprogram, err := loader.Load(config, pkgPath, types.Config{
 		Sizes: Sizes(machine),
 	})
 	if err != nil {
@@ -1087,6 +1092,123 @@ func TestReflectMethodRetentionMarkers(t *testing.T) {
 	}
 	if wrappers == 0 {
 		t.Fatal("no reflection wrappers were compiled")
+	}
+}
+
+func TestDominatorNilCheckElimination(t *testing.T) {
+	const src = `package main
+
+type Pair struct {
+	A, B int
+}
+
+type AliasPair Pair
+
+//go:noinline
+func repeatedSameBlock(p *Pair) int {
+	a := p.A
+	p.B = a
+	return p.A + p.B
+}
+
+//go:noinline
+func guardedNEQ(p *Pair) int {
+	if p != nil {
+		return p.A + p.B
+	}
+	return 0
+}
+
+//go:noinline
+func guardedEQL(p *Pair) int {
+	if p == nil {
+		return 0
+	}
+	return p.A + p.B
+}
+
+//go:noinline
+func guardedChangeType(p *Pair) int {
+	if p != nil {
+		return (*AliasPair)(p).A
+	}
+	return 0
+}
+
+//go:noinline
+func nonDominatedBranch(p *Pair, cond bool) int {
+	if cond {
+		p.A = 1
+	}
+	return p.B
+}
+
+func main() {
+	var p Pair
+	_ = repeatedSameBlock(&p)
+	_ = guardedNEQ(&p)
+	_ = guardedEQL(&p)
+	_ = guardedChangeType(&p)
+	_ = nonDominatedBranch(&p, true)
+}
+`
+	srcPath := filepath.Join(t.TempDir(), "main.go")
+	if err := os.WriteFile(srcPath, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mod, errs := testCompilePackage(t, &compileopts.Options{Target: "wasm"}, srcPath)
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	defer mod.Dispose()
+
+	if err := llvm.VerifyModule(mod, llvm.ReturnStatusAction); err != nil {
+		t.Fatal(err)
+	}
+
+	nilPanic := mod.NamedFunction("runtime.nilPanic")
+	countNilPanics := func(fnName string) int {
+		fn := mod.NamedFunction(fnName)
+		if fn.IsNil() {
+			t.Fatalf("missing function %s", fnName)
+		}
+		if nilPanic.IsNil() {
+			return 0
+		}
+		// Count conditional branches targeting a block that calls runtime.nilPanic.
+		// (All checks in a function share one nilPanic throw block, so count predecessors.)
+		count := 0
+		for bb := fn.FirstBasicBlock(); !bb.IsNil(); bb = llvm.NextBasicBlock(bb) {
+			term := bb.LastInstruction()
+			if term.IsNil() || term.IsABranchInst().IsNil() || term.SuccessorsCount() != 2 {
+				continue
+			}
+			for i := 0; i < term.SuccessorsCount(); i++ {
+				succ := term.Successor(i)
+				for inst := succ.FirstInstruction(); !inst.IsNil(); inst = llvm.NextInstruction(inst) {
+					if !inst.IsACallInst().IsNil() && inst.CalledValue() == nilPanic {
+						count++
+						break
+					}
+				}
+			}
+		}
+		return count
+	}
+
+	for _, tc := range []struct {
+		fn   string
+		want int
+	}{
+		{"main.repeatedSameBlock", 1},
+		{"main.guardedNEQ", 0},
+		{"main.guardedEQL", 0},
+		{"main.guardedChangeType", 0},
+		{"main.nonDominatedBranch", 2},
+	} {
+		if got := countNilPanics(tc.fn); got != tc.want {
+			t.Errorf("%s nil-check branches = %d, want %d\n%s", tc.fn, got, tc.want, mod.NamedFunction(tc.fn).String())
+		}
 	}
 }
 

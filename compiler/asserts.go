@@ -175,22 +175,31 @@ func (b *builder) createNilCheck(inst ssa.Value, ptr llvm.Value, blockPrefix str
 		return
 	}
 
+	if b.isKnownNonNil(inst) {
+		return
+	}
+
+	b.createNilCheckPointer(ptr, blockPrefix)
+	if b.loweringBody && !b.runningDefers && !b.inFaultBlock && b.currentBlock != nil {
+		b.markNonNil(b.currentBlock, inst)
+	}
+}
+
+func unwrapNilCheckValue(inst ssa.Value) ssa.Value {
+	for {
+		ct, ok := inst.(*ssa.ChangeType)
+		if !ok {
+			return inst
+		}
+		inst = ct.X
+	}
+}
+
+func (b *builder) isKnownNonNil(inst ssa.Value) bool {
+	inst = unwrapNilCheckValue(inst)
 	switch inst := inst.(type) {
-	case *ssa.Alloc:
-		// An alloc is never nil.
-		return
-	case *ssa.FreeVar:
-		// A free variable is allocated in a parent function and is thus never
-		// nil.
-		return
-	case *ssa.FieldAddr:
-		// The base struct pointer was already nil checked when evaluating the FieldAddr.
-		return
-	case *ssa.IndexAddr:
-		// This pointer is the result of an index operation into a slice or
-		// array. Such slices/arrays are already bounds checked so the pointer
-		// must be a valid (non-nil) pointer. No nil checking is necessary.
-		return
+	case *ssa.Alloc, *ssa.FreeVar, *ssa.FieldAddr, *ssa.IndexAddr, *ssa.Global, *ssa.Function, *ssa.MakeClosure:
+		return true
 	case *ssa.Convert:
 		// This is a pointer that comes from a conversion from unsafe.Pointer.
 		// Don't do nil checking because this is unsafe code and the code should
@@ -198,11 +207,64 @@ func (b *builder) createNilCheck(inst ssa.Value, ptr llvm.Value, blockPrefix str
 		// Note: all *ssa.Convert instructions that result in a pointer must
 		// come from unsafe.Pointer. Testing here for unsafe.Pointer to be sure.
 		if inst.X.Type() == types.Typ[types.UnsafePointer] {
-			return
+			return true
 		}
 	}
 
-	b.createNilCheckPointer(ptr, blockPrefix)
+	if !b.loweringBody || b.runningDefers || b.inFaultBlock || b.currentBlock == nil {
+		return false
+	}
+	for blk := b.currentBlock; blk != nil; blk = blk.Idom() {
+		if m := b.blockInfo[blk.Index].nonNil; m != nil {
+			if _, ok := m[inst]; ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (b *builder) markNonNil(block *ssa.BasicBlock, inst ssa.Value) {
+	inst = unwrapNilCheckValue(inst)
+	if inst == nil {
+		return
+	}
+	if _, ok := inst.(*ssa.Const); ok {
+		return
+	}
+	info := &b.blockInfo[block.Index]
+	if info.nonNil == nil {
+		info.nonNil = make(map[ssa.Value]struct{})
+	}
+	info.nonNil[inst] = struct{}{}
+}
+
+func (b *builder) recordBranchNonNil(block *ssa.BasicBlock) {
+	if len(block.Preds) != 1 {
+		return
+	}
+	pred := block.Preds[0]
+	if len(pred.Instrs) == 0 || len(pred.Succs) != 2 || pred.Succs[0] == pred.Succs[1] {
+		return
+	}
+	ifInstr, ok := pred.Instrs[len(pred.Instrs)-1].(*ssa.If)
+	if !ok {
+		return
+	}
+	binop, ok := ifInstr.Cond.(*ssa.BinOp)
+	if !ok || (binop.Op != token.EQL && binop.Op != token.NEQ) {
+		return
+	}
+	isNonNilBranch := (binop.Op == token.NEQ && pred.Succs[0] == block) ||
+		(binop.Op == token.EQL && pred.Succs[1] == block)
+	if !isNonNilBranch {
+		return
+	}
+	if c, ok := binop.Y.(*ssa.Const); ok && c.IsNil() {
+		b.markNonNil(block, binop.X)
+	} else if c, ok := binop.X.(*ssa.Const); ok && c.IsNil() {
+		b.markNonNil(block, binop.Y)
+	}
 }
 
 func (b *builder) createNilCheckPointer(ptr llvm.Value, blockPrefix string) {

@@ -264,6 +264,9 @@ type blockInfo struct {
 	// tarjan holds state for applying Tarjan's strongly connected components algorithm to the CFG.
 	// This is used by defer.go to determine whether to stack- or heap-allocate defer data.
 	tarjan tarjanNode
+
+	// nonNil records SSA values proven non-nil in this block (and thus all blocks it dominates).
+	nonNil map[ssa.Value]struct{}
 }
 
 type deferBuiltin struct {
@@ -1463,6 +1466,7 @@ func (b *builder) createFunction() {
 		}
 		b.currentBlock = block
 		b.currentBlockInfo = &b.blockInfo[block.Index]
+		b.recordBranchNonNil(block)
 		b.SetInsertPointAtEnd(b.currentBlockInfo.entry)
 		if loop := clearLoops[block]; loop != nil {
 			b.createClearLoop(loop, block)

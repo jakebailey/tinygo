@@ -90,36 +90,30 @@ entry:
 
 deref.next:                                       ; preds = %entry
   %.unpack = load i8, ptr %x, align 1
-  %.elt2 = getelementptr inbounds nuw i8, ptr %x, i32 1
-  %.unpack3 = load i8, ptr %.elt2, align 1
-  %.elt4 = getelementptr inbounds nuw i8, ptr %x, i32 2
-  %.unpack5 = load i8, ptr %.elt4, align 1
-  %.elt6 = getelementptr inbounds nuw i8, ptr %x, i32 3
-  %.unpack7 = load i8, ptr %.elt6, align 1
-  %.elt8 = getelementptr inbounds nuw i8, ptr %x, i32 4
-  %.unpack9 = load i8, ptr %.elt8, align 1
-  br i1 false, label %deref.throw, label %gep.next
-
-gep.next:                                         ; preds = %deref.next
+  %.elt1 = getelementptr inbounds nuw i8, ptr %x, i32 1
+  %.unpack2 = load i8, ptr %.elt1, align 1
+  %.elt3 = getelementptr inbounds nuw i8, ptr %x, i32 2
+  %.unpack4 = load i8, ptr %.elt3, align 1
+  %.elt5 = getelementptr inbounds nuw i8, ptr %x, i32 3
+  %.unpack6 = load i8, ptr %.elt5, align 1
+  %.elt7 = getelementptr inbounds nuw i8, ptr %x, i32 4
+  %.unpack8 = load i8, ptr %.elt7, align 1
   store i8 1, ptr %x, align 1
-  br i1 false, label %deref.throw, label %deref.next1
-
-deref.next1:                                      ; preds = %gep.next
   %t0 = call align 1 dereferenceable(5) ptr @runtime.alloc(i32 5, ptr nonnull inttoptr (i32 3 to ptr), ptr undef) #4, !tinygo.nostackcap !0
   call void @runtime.trackPointer(ptr nonnull %t0, ptr nonnull %stackalloc, ptr undef) #4
   store i8 %.unpack, ptr %t0, align 1
-  %t0.repack10 = getelementptr inbounds nuw i8, ptr %t0, i32 1
-  store i8 %.unpack3, ptr %t0.repack10, align 1
-  %t0.repack12 = getelementptr inbounds nuw i8, ptr %t0, i32 2
-  store i8 %.unpack5, ptr %t0.repack12, align 1
-  %t0.repack14 = getelementptr inbounds nuw i8, ptr %t0, i32 3
-  store i8 %.unpack7, ptr %t0.repack14, align 1
-  %t0.repack16 = getelementptr inbounds nuw i8, ptr %t0, i32 4
-  store i8 %.unpack9, ptr %t0.repack16, align 1
+  %t0.repack9 = getelementptr inbounds nuw i8, ptr %t0, i32 1
+  store i8 %.unpack2, ptr %t0.repack9, align 1
+  %t0.repack11 = getelementptr inbounds nuw i8, ptr %t0, i32 2
+  store i8 %.unpack4, ptr %t0.repack11, align 1
+  %t0.repack13 = getelementptr inbounds nuw i8, ptr %t0, i32 3
+  store i8 %.unpack6, ptr %t0.repack13, align 1
+  %t0.repack15 = getelementptr inbounds nuw i8, ptr %t0, i32 4
+  store i8 %.unpack8, ptr %t0.repack15, align 1
   %1 = call i1 @runtime.memCompareBytes(ptr dereferenceable(5) %t0, ptr dereferenceable(5) %x, i32 5, ptr undef) #4
   ret i1 %1
 
-deref.throw:                                      ; preds = %gep.next, %deref.next, %entry
+deref.throw:                                      ; preds = %entry
   call void @runtime.nilPanic(ptr undef) #4
   br label %unwind.return
 
