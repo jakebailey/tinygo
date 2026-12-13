@@ -24,3 +24,49 @@ func StackTop() uintptr {
 	}
 	return 0
 }
+
+const maxFreeTaskStacks = 16
+
+type freeTaskStack struct {
+	stack unsafe.Pointer
+	size  uintptr
+}
+
+var (
+	freeTaskStacks     [maxFreeTaskStacks]freeTaskStack
+	freeTaskStackCount int
+)
+
+func allocTaskStack(size uintptr) unsafe.Pointer {
+	lockScheduler()
+	for i := freeTaskStackCount - 1; i >= 0; i-- {
+		if freeTaskStacks[i].size == size {
+			stack := freeTaskStacks[i].stack
+			freeTaskStackCount--
+			freeTaskStacks[i] = freeTaskStacks[freeTaskStackCount]
+			freeTaskStacks[freeTaskStackCount] = freeTaskStack{}
+			unlockScheduler()
+			return stack
+		}
+	}
+	unlockScheduler()
+	return runtime_alloc(size, stackLayout())
+}
+
+// recycleTaskStack clears an exited goroutine's stack outside schedulerLock
+// and keeps it in a small bounded pool for reuse. Call with schedulerLock held,
+// it is held again on return.
+func recycleTaskStack(stack unsafe.Pointer, bounds stackBounds) {
+	if stack == nil || bounds.top <= uintptr(stack) || freeTaskStackCount >= maxFreeTaskStacks {
+		return
+	}
+	size := bounds.top - uintptr(stack)
+	unlockScheduler()
+	clear(unsafe.Slice((*byte)(stack), size))
+	lockScheduler()
+	if freeTaskStackCount >= maxFreeTaskStacks {
+		return
+	}
+	freeTaskStacks[freeTaskStackCount] = freeTaskStack{stack: stack, size: size}
+	freeTaskStackCount++
+}
