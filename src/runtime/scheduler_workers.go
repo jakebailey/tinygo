@@ -95,15 +95,19 @@ var (
 	allWorkers  *worker
 
 	// The rest is guarded by schedulerLock.
-	idleWorkers   *worker
-	lockedWaiters *worker
-	lockedWaitEnd *worker
-	preferLocked  bool
-	clockWorker   *worker
-	clockDeadline timeUnit
-	slotsUsed     int32
-	inSyscall     int32
-	mainWorker    *worker
+	idleWorkers     *worker
+	idleWorkerCount int32
+	lockedWaiters   *worker
+	lockedWaitEnd   *worker
+	preferLocked    bool
+	clockWorker     *worker
+	clockDeadline   timeUnit
+	slotsUsed       int32
+	inSyscall       int32
+	mainWorker      *worker
+
+	// Idle non-main workers beyond gomaxprocs exit after this many nanoseconds.
+	idleWorkerTimeoutNs int64 = 5_000_000_000
 
 	// Number of workers with a locked goroutine that isn't blocked.
 	lockedRunning int32
@@ -268,17 +272,50 @@ func releaseSlot(w *worker) {
 	slotsUsed--
 }
 
-// Wait until another worker hands this worker a slot. Call with the scheduler
+// Wait until another worker hands this worker a slot, or exit if this worker
+// is an excess idle thread past idleWorkerTimeoutNs. Call with the scheduler
 // lock held, it is held again on return.
 func parkWorker(w *worker) {
 	w.wake.Store(0)
 	w.idleNext = idleWorkers
 	idleWorkers = w
-	schedulerLock.Unlock()
-	for w.wake.Load() == 0 {
-		w.wake.Wait(0)
+	idleWorkerCount++
+	if w == mainWorker {
+		schedulerLock.Unlock()
+		for w.wake.Load() == 0 {
+			w.wake.Wait(0)
+		}
+		schedulerLock.Lock()
+		return
 	}
-	schedulerLock.Lock()
+	for {
+		deadline := ticks() + nanosecondsToTicks(idleWorkerTimeoutNs)
+		schedulerLock.Unlock()
+		for w.wake.Load() == 0 {
+			now := ticks()
+			if now >= deadline {
+				break
+			}
+			w.wake.WaitUntil(0, uint64(ticksToNanoseconds(deadline-now)))
+		}
+		schedulerLock.Lock()
+		if w.wake.Load() != 0 {
+			return
+		}
+		if idleWorkerCount <= gomaxprocs {
+			continue
+		}
+		for p := &idleWorkers; *p != nil; p = &(*p).idleNext {
+			if *p == w {
+				*p = w.idleNext
+				w.idleNext = nil
+				idleWorkerCount--
+				break
+			}
+		}
+		schedulerLock.Unlock()
+		exitWorker(w)
+	}
 }
 
 // Wait for a slot without moving the locked goroutine to another worker.
@@ -367,6 +404,7 @@ func schedulerWake() {
 	if w := idleWorkers; w != nil {
 		idleWorkers = w.idleNext
 		w.idleNext = nil
+		idleWorkerCount--
 		takeSlot(w)
 		w.wake.Store(1)
 		w.wake.Wake()
@@ -614,6 +652,10 @@ func exitLockedWorker(w *worker) {
 		}
 	}
 
+	exitWorker(w)
+}
+
+func exitWorker(w *worker) {
 	workersLock.Lock()
 	for p := &allWorkers; *p != nil; p = &(*p).next {
 		if *p == w {
