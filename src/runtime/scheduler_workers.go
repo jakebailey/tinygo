@@ -170,6 +170,9 @@ func tinygo_worker_exit(w *worker)
 //export tinygo_worker_calloc
 func tinygo_worker_calloc(size uintptr) unsafe.Pointer
 
+//export tinygo_worker_spin_pause
+func tinygo_worker_spin_pause()
+
 // Allocate a worker outside the GC heap. Allocating from the GC heap could
 // start a GC cycle, which isn't possible with the scheduler lock held.
 func newWorker() *worker {
@@ -481,6 +484,7 @@ func spinForWork() bool {
 	spinWakes.Store(0)
 	schedulerLock.Unlock()
 	for i := 0; i < 1000 && spinWakes.Load() == 0; i++ {
+		tinygo_worker_spin_pause()
 	}
 	schedulerLock.Lock()
 	spinningWorkers--
