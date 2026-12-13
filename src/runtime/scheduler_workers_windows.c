@@ -21,6 +21,10 @@ void *tinygo_worker_current(void) {
     return w;
 }
 
+void tinygo_worker_spin_pause(void) {
+    YieldProcessor();
+}
+
 // Implemented in Go. Weak, so other schedulers can link this file without it.
 __attribute__((weak)) void tinygo_worker_start(void *worker);
 

@@ -36,6 +36,14 @@ void *tinygo_worker_current(void) {
     return w;
 }
 
+void tinygo_worker_spin_pause(void) {
+#if defined(__x86_64__) || defined(__i386__)
+    __asm__ volatile("pause");
+#elif defined(__aarch64__) || (defined(__arm__) && (__ARM_ARCH >= 7 || defined(__ARM_ARCH_6K__) || defined(__ARM_ARCH_6ZK__)))
+    __asm__ volatile("yield");
+#endif
+}
+
 // Implemented in Go.
 void tinygo_worker_gc_pause(void);
 void tinygo_worker_start(void *worker);
