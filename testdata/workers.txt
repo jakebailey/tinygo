@@ -3,4 +3,5 @@ blocking calls: true
 parallel GC: 8
 timers: 200
 locked goroutines obey GOMAXPROCS
+dynamic GOMAXPROCS: ok
 shutdown
