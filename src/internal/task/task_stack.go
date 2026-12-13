@@ -40,11 +40,14 @@ func (t *Task) releaseStack() {
 	if !t.Exited {
 		return
 	}
+	stack := unsafe.Pointer(t.state.canaryPtr)
+	bounds := t.state.stackBounds
 	// PauseLocked returns with the scheduler lock held (task_stack_parallel.go).
 	// Drop all stack references without taking gcLock and let GC reclaim the stack.
 	t.state = state{}
 	t.gcData = gcData{}
 	t.DeferFrame = nil
+	recycleTaskStack(stack, bounds)
 }
 
 //export tinygo_task_exit
@@ -60,7 +63,7 @@ func (s *state) initialize(t *Task, fn uintptr, args unsafe.Pointer, stackSize u
 	// automatically computed sizes are exact and rely on this.
 	stackSize = (stackSize + ownerSize - 1) &^ (ownerSize - 1)
 	stackSize = stackBodySize(stackSize + stackTopReserve)
-	stack := runtime_alloc(stackSize, stackLayout())
+	stack := allocTaskStack(stackSize)
 	s.stackEnd = uintptr(stack) + stackSize
 	setStackOwner(t)
 
