@@ -287,8 +287,8 @@ func rulesFor(target targetInfo, opts options, hostOS string) ruleSet {
 	if windows && hasTag("exec.single") {
 		r.skipTests("context", "TestContextErrDoneRace")
 	}
-	// Flaky with workers and multi-core scheduling, see https://github.com/tinygo-org/tinygo/issues/6749.
-	if hasTag("exec.multicore") || hasTag("exec.workers") {
+	// Flaky with multi-core scheduling, see https://github.com/tinygo-org/tinygo/issues/6749.
+	if hasTag("exec.multicore") {
 		r.skipTests("iter", "TestPull", "TestPull2")
 	}
 	if baremetal || browser {

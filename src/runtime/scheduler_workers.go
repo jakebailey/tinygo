@@ -17,7 +17,6 @@ package runtime
 //   - Only system calls made through the syscall package give up the slot
 //     while blocked. Blocking cgo calls keep it.
 //   - Go code must not run on threads created by C code.
-//   - GOMAXPROCS is read once from the environment at startup.
 
 import (
 	"internal/futex"
@@ -311,6 +310,12 @@ func schedulerAcquireSlot() {
 		runLocked(w)
 	}
 	if w.hasSlot {
+		if slotsUsed > gomaxprocs {
+			releaseSlot(w)
+			parkWorker(w)
+			w.slotActive = true
+			return
+		}
 		// Run one scheduler iteration before handing the slot back.
 		if w.slotActive && lockedWaiters != nil {
 			releaseSlot(w)
@@ -458,7 +463,7 @@ func interruptSleepTicksMulticore(wakeup timeUnit) {
 // scheduler lock held, it is held again on return.
 func schedulerUnlockAndWait() {
 	w := currentWorker()
-	if spinningWorkers == 0 && spinForWork() {
+	if slotsUsed <= gomaxprocs && spinningWorkers == 0 && spinForWork() {
 		return
 	}
 	releaseSlot(w)
@@ -483,7 +488,7 @@ func spinForWork() bool {
 	if wakes > 1 {
 		extraSpinWakes = wakes - 1
 	}
-	return wakes != 0
+	return wakes != 0 && slotsUsed <= gomaxprocs
 }
 
 // Abort if no worker runs and nothing can wake one. Call with the scheduler
@@ -579,7 +584,7 @@ func runLocked(w *worker) {
 		t.Resume()
 		setCurrentTask(nil)
 		// Let other work run when the locked goroutine yields.
-		if w.locked != nil && w.lockedReady && w.hasSlot && (lockedWaiters != nil || hasUnpinnedWork()) {
+		if w.locked != nil && w.lockedReady && w.hasSlot && (slotsUsed > gomaxprocs || lockedWaiters != nil || hasUnpinnedWork()) {
 			releaseSlot(w)
 			wakeForPendingWork()
 		}
@@ -680,10 +685,49 @@ func NumCPU() int {
 	return int(numCPU)
 }
 
-// GOMAXPROCS returns the number of slots. It is read from the GOMAXPROCS
-// environment variable at startup, changing it later is ignored.
+// GOMAXPROCS sets the maximum number of workers that can execute goroutines
+// simultaneously and returns the previous setting. If n < 1, it does not change
+// the current setting.
 func GOMAXPROCS(n int) int {
-	return int(gomaxprocs)
+	schedulerLock.Lock()
+	prev := int(gomaxprocs)
+	if n <= 0 {
+		schedulerLock.Unlock()
+		return prev
+	}
+	if n > 100000 {
+		n = 100000
+	}
+	gomaxprocs = int32(n)
+	if int(gomaxprocs) > maxSchedulerThreads {
+		maxSchedulerThreads = int(gomaxprocs)
+		if timerQueue != nil {
+			reserveTimerRoom()
+		}
+	}
+	if slotsUsed < gomaxprocs {
+		for slotsUsed < gomaxprocs && (lockedWaiters != nil || hasUnpinnedWork()) {
+			before := slotsUsed
+			schedulerWake()
+			if slotsUsed == before {
+				break
+			}
+		}
+		schedulerLock.Unlock()
+		return prev
+	}
+	if slotsUsed > gomaxprocs {
+		if spinningWorkers > 0 {
+			spinWakes.Add(1)
+		}
+		if w := currentWorker(); w.task != nil {
+			schedulerQueue(w.task)
+			task.PauseLocked()
+			return prev
+		}
+	}
+	schedulerLock.Unlock()
+	return prev
 }
 
 func currentTask() *task.Task {

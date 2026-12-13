@@ -17,7 +17,65 @@ func main() {
 	parallelGC()
 	timers()
 	lockedParallelism()
+	dynamicGOMAXPROCS()
 	shutdown()
+}
+
+func dynamicGOMAXPROCS() {
+	orig := runtime.GOMAXPROCS(0)
+	defer runtime.GOMAXPROCS(orig)
+
+	// Raise GOMAXPROCS to at least 2 and verify two goroutines can run at once.
+	if runtime.GOMAXPROCS(2) != orig {
+		panic("unexpected previous GOMAXPROCS")
+	}
+	if runtime.GOMAXPROCS(0) != 2 {
+		panic("GOMAXPROCS did not change to 2")
+	}
+	var ready atomic.Bool
+	done := make(chan struct{})
+	go func() {
+		ready.Store(true)
+		for ready.Load() {
+		}
+		close(done)
+	}()
+	for !ready.Load() {
+		runtime.Gosched()
+	}
+	ready.Store(false)
+	<-done
+
+	// Shrink GOMAXPROCS to 1 while a goroutine is active and verify slots drain.
+	if runtime.GOMAXPROCS(1) != 2 {
+		panic("unexpected previous GOMAXPROCS when shrinking")
+	}
+	if runtime.GOMAXPROCS(0) != 1 {
+		panic("GOMAXPROCS did not change to 1")
+	}
+	var running atomic.Int32
+	var overlap atomic.Bool
+	var wg sync.WaitGroup
+	wg.Add(2)
+	for range 2 {
+		go func() {
+			defer wg.Done()
+			running.Add(1)
+			end := time.Now().Add(50 * time.Millisecond)
+			for time.Now().Before(end) {
+				if running.Load() > 1 {
+					overlap.Store(true)
+					break
+				}
+			}
+			running.Add(-1)
+		}()
+	}
+	wg.Wait()
+	if overlap.Load() {
+		panic("goroutines exceeded shrunk GOMAXPROCS=1")
+	}
+	println("dynamic GOMAXPROCS: ok")
 }
 
 func lockedParallelism() {
