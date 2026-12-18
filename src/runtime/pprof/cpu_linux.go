@@ -1,4 +1,4 @@
-//go:build linux && scheduler.threads && (amd64 || arm64)
+//go:build linux && exec.workers && (amd64 || arm64)
 
 package pprof
 

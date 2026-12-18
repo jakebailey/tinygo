@@ -1,4 +1,4 @@
-//go:build scheduler.tasks && (mips || mipsle)
+//go:build (exec.single || exec.workers) && (mips || mipsle)
 
 package task
 

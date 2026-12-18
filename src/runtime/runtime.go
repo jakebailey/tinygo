@@ -57,11 +57,6 @@ func initAll()
 //go:linkname callMain main.main
 func callMain()
 
-func GOMAXPROCS(n int) int {
-	// Note: setting GOMAXPROCS is ignored.
-	return 1
-}
-
 var goroot string // set by the builder
 
 func gorootEnvEnabled() bool
@@ -122,17 +117,6 @@ func syscall_Exit(code int) {
 //go:linkname os_sigpipe os.sigpipe
 func os_sigpipe() {
 	runtimeFatal("too many writes on closed pipe")
-}
-
-// LockOSThread wires the calling goroutine to its current operating system thread.
-// Stub for now
-// Called by go1.18 standard library on windows, see https://github.com/golang/go/issues/49320
-func LockOSThread() {
-}
-
-// UnlockOSThread undoes an earlier call to LockOSThread.
-// Stub for now
-func UnlockOSThread() {
 }
 
 // KeepAlive makes sure the value in the interface is alive until at least the

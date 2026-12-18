@@ -1,6 +1,6 @@
-//go:build (darwin || linux) && scheduler.threads && (amd64 || arm64)
+//go:build (darwin || linux) && exec.workers && (amd64 || arm64)
 
-// Profiling needs the threads scheduler. With the other schedulers goroutines
+// Profiling needs the workers execution mode. With the other modes goroutines
 // run on heap stacks that the frame walker cannot bound.
 
 package runtime

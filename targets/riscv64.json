@@ -6,7 +6,7 @@
 	"target-abi": "lp64",
 	"arch": "rv64gc",
 	"build-tags": ["tinygo.riscv64"],
-	"scheduler": "tasks",
+	"scheduler": "unified",
 	"default-stack-size": 8192,
 	"ldflags": [
 		"-melf64lriscv"

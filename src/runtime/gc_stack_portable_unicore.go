@@ -1,4 +1,4 @@
-//go:build (gc.conservative || gc.custom || gc.precise || gc.boehm) && tinygo.wasm && !scheduler.threads
+//go:build (gc.conservative || gc.custom || gc.precise || gc.boehm) && tinygo.wasm && !exec.wasip3
 
 package runtime
 
