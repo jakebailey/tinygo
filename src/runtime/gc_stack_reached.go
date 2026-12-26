@@ -1,4 +1,4 @@
-//go:build scheduler.asyncify || scheduler.tasks || scheduler.cores
+//go:build stack.asyncify || exec.single || exec.multicore || exec.workers
 
 package runtime
 

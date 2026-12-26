@@ -74,10 +74,15 @@ endif
 	$(INSTALL_DATA) -t $(RELEASE_DIR)/lib/CMSIS lib/CMSIS/README.md
 	$(INSTALL_DATA) -t $(RELEASE_DIR)/lib/musl lib/musl/COPYRIGHT
 	$(INSTALL_DATA) -t $(RELEASE_DIR)/lib/musl/crt lib/musl/crt/crt1.c
-	$(INSTALL_DATA) -t $(RELEASE_DIR)/lib/mingw-w64/mingw-w64-crt/crt lib/mingw-w64/mingw-w64-crt/crt/pseudo-reloc.c
+	$(INSTALL_DATA) -t $(RELEASE_DIR)/lib/mingw-w64/mingw-w64-crt/crt \
+		lib/mingw-w64/mingw-w64-crt/crt/pseudo-reloc.c \
+		lib/mingw-w64/mingw-w64-crt/crt/tlsmcrt.c \
+		lib/mingw-w64/mingw-w64-crt/crt/tlssup.c \
+		lib/mingw-w64/mingw-w64-crt/crt/tlsthrd.c
 	$(INSTALL_DATA) -t $(RELEASE_DIR)/lib/mingw-w64/mingw-w64-crt/lib-common \
 		lib/mingw-w64/mingw-w64-crt/lib-common/api-ms-win-crt-* \
 		lib/mingw-w64/mingw-w64-crt/lib-common/advapi32.def.in \
+		lib/mingw-w64/mingw-w64-crt/lib-common/api-ms-win-core-synch-l1-2-0.def \
 		lib/mingw-w64/mingw-w64-crt/lib-common/kernel32.def.in \
 		lib/mingw-w64/mingw-w64-crt/lib-common/msvcrt.def.in
 	$(INSTALL_DATA) -t $(RELEASE_DIR)/lib \

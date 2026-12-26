@@ -108,53 +108,69 @@ func TestEscapeAnalysisAtOptZero(t *testing.T) {
 	}
 }
 
+// Tests that require the workers execution mode.
+var workersTests = []platTest{
+	{name: "lockosthread.go", executionModes: []string{"workers"}},
+	{name: "workers.go", executionModes: []string{"workers"}},
+}
+
+// Tests for the unified scheduler on emulated Linux architectures. These
+// focus on the scheduler, the full list already runs with the default one.
+var unifiedEmulatedTests = append([]platTest{
+	{name: "channel.go", executionModes: []string{"workers"}},
+	{name: "gc.go", executionModes: []string{"workers"}},
+	{name: "gcstacks.go", executionModes: []string{"workers"}},
+	{name: "signal.go", executionModes: []string{"workers"}},
+	{name: "timers.go", executionModes: []string{"workers"}},
+}, workersTests...)
+
 func TestBuild(t *testing.T) {
 	t.Parallel()
 
-	allSchedulers := []string{"asyncify", "cores", "tasks", "threads"}
+	allModes := []string{"single", "multicore", "workers", "wasip3"}
 	// wasm, wasip1 and wasip2 generate the same code for these programs.
 	oneWasmTarget := []string{"wasip1", "wasip3"}
 	tests := []platTest{
 		{name: "aggregatestorage.go", wasmTargets: oneWasmTarget},
 		{name: "alias.go", wasmTargets: oneWasmTarget, one64BitLinux: true},
-		{name: "atomic.go", schedulers: allSchedulers, wasmTargets: oneWasmTarget},
+		{name: "atomic.go", executionModes: allModes, wasmTargets: oneWasmTarget},
 		{name: "binop.go", wasmTargets: oneWasmTarget},
 		{name: "calls.go", wasmTargets: oneWasmTarget},
-		{name: "cgo/", schedulers: allSchedulers},
-		{name: "channel.go", schedulers: allSchedulers},
-		{name: "chanrecover.go", schedulers: allSchedulers, wasmTargets: oneWasmTarget},
+		{name: "cgo/", executionModes: allModes},
+		{name: "channel.go", executionModes: allModes},
+		{name: "chanrecover.go", executionModes: allModes, wasmTargets: oneWasmTarget},
 		{name: "clearloop.go", wasmTargets: oneWasmTarget},
 		{name: "compareorder.go", wasmTargets: oneWasmTarget},
-		{name: "coreassign.go", schedulers: []string{"cores"}},
-		{name: "coreswake.go", schedulers: []string{"cores"}},
+		{name: "coreassign.go", executionModes: []string{"multicore"}},
+		{name: "coreswake.go", executionModes: []string{"multicore"}},
 		{name: "embed/"},
 		{name: "emptystring.go", wasmTargets: oneWasmTarget, one64BitLinux: true},
 		{name: "finalizer.go"},
 		{name: "finalizerbits.go"},
 		{name: "finalizeridle.go"},
-		{name: "finalizerinvariants.go", schedulers: allSchedulers},
+		{name: "finalizerinvariants.go", executionModes: allModes},
 		{name: "finalizerlarge.go"},
 		{name: "float.go", wasmTargets: oneWasmTarget},
-		{name: "gc-register-root.go", schedulers: allSchedulers, wasmTargets: oneWasmTarget},
-		{name: "gc-saved-register.go", schedulers: allSchedulers, wasmTargets: oneWasmTarget},
-		{name: "gc.go", schedulers: allSchedulers, wasmTargets: oneWasmTarget},
+		{name: "gc-register-root.go", executionModes: allModes, wasmTargets: oneWasmTarget},
+		{name: "gc-saved-register.go", executionModes: allModes, wasmTargets: oneWasmTarget},
+		{name: "gc.go", executionModes: allModes, wasmTargets: oneWasmTarget},
 		{name: "gcstacks.go"},
 		{name: "generics.go", wasmTargets: oneWasmTarget},
 		{name: "go1.21.go", wasmTargets: oneWasmTarget, one64BitLinux: true},
 		{name: "go1.22/", wasmTargets: oneWasmTarget, one64BitLinux: true},
-		{name: "go1.23/", schedulers: allSchedulers, wasmTargets: oneWasmTarget},
+		{name: "go1.23/", executionModes: allModes, wasmTargets: oneWasmTarget},
 		{name: "go1.27/", wasmTargets: oneWasmTarget, one64BitLinux: true},
 		{name: "go1.27.go", wasmTargets: oneWasmTarget, one64BitLinux: true},
-		{name: "goroutine-waves.go", schedulers: allSchedulers},
-		// This test compares output order, which needs a cooperative scheduler.
-		{name: "goroutines.go", schedulers: []string{"asyncify", "tasks"}},
-		{name: "init.go", schedulers: allSchedulers},
+		{name: "goroutine-waves.go", executionModes: allModes},
+		// This test compares output order, which needs single-threaded execution.
+		{name: "goroutines.go", executionModes: []string{"single"}},
+		{name: "init.go", executionModes: allModes},
 		{name: "init_multi.go", wasmTargets: oneWasmTarget, one64BitLinux: true},
 		{name: "init_addressbytes.go", wasmTargets: oneWasmTarget, one64BitLinux: true},
 		{name: "init_misaligned.go", wasmTargets: oneWasmTarget, one64BitLinux: true},
 		{name: "init_pointerstore.go", wasmTargets: oneWasmTarget, one64BitLinux: true},
 		{name: "interface-blank.go", wasmTargets: oneWasmTarget},
-		{name: "interface.go", schedulers: allSchedulers},
+		{name: "interface.go", executionModes: allModes},
 		{name: "makeslice.go", wasmTargets: oneWasmTarget},
 		{name: "localtypes/"},
 		{name: "localtypes.go", wasmTargets: oneWasmTarget},
@@ -167,19 +183,19 @@ func TestBuild(t *testing.T) {
 		{name: "promoted.go", wasmTargets: oneWasmTarget, one64BitLinux: true},
 		{name: "reflect.go", wasmTargets: oneWasmTarget},
 		{name: "signal.go"},
-		{name: "signalnotify.go", schedulers: allSchedulers},
+		{name: "signalnotify.go", executionModes: allModes},
 		{name: "slice.go", wasmTargets: oneWasmTarget},
 		{name: "slicebounds.go", wasmTargets: oneWasmTarget},
 		{name: "slicegrow.go", wasmTargets: oneWasmTarget, one64BitLinux: true},
 		{name: "sort.go", wasmTargets: oneWasmTarget, one64BitLinux: true},
-		{name: "stdlib.go", schedulers: allSchedulers},
+		{name: "stdlib.go", executionModes: allModes},
 		{name: "string.go", wasmTargets: oneWasmTarget},
 		{name: "stringfrombytes.go", wasmTargets: oneWasmTarget, one64BitLinux: true},
-		{name: "stringfrombytes_stress.go", schedulers: allSchedulers},
+		{name: "stringfrombytes_stress.go", executionModes: allModes},
 		{name: "structs.go", wasmTargets: oneWasmTarget, one64BitLinux: true},
-		{name: "sync-contention.go", schedulers: allSchedulers, wasmTargets: oneWasmTarget},
-		{name: "timer_node_reuse_gc.go", schedulers: allSchedulers},
-		{name: "timers.go", schedulers: allSchedulers},
+		{name: "sync-contention.go", executionModes: allModes, wasmTargets: oneWasmTarget},
+		{name: "timer_node_reuse_gc.go", executionModes: allModes},
+		{name: "timers.go", executionModes: allModes},
 		{name: "typealias.go", wasmTargets: oneWasmTarget, one64BitLinux: true},
 		{name: "zeroalloc.go", wasmTargets: oneWasmTarget, one64BitLinux: true},
 	}
@@ -201,11 +217,11 @@ func TestBuild(t *testing.T) {
 	t.Run("Host", func(t *testing.T) {
 		t.Parallel()
 		hostOptions := optionsFromTarget("", sema)
-		runPlatTests(hostOptions, tests, t)
+		runPlatTests(hostOptions, slices.Concat(tests, workersTests), t)
 		for _, name := range gcStackNativeTests {
 			t.Run(name, func(t *testing.T) {
 				if runtime.GOOS == "windows" && (name == "gcstacks-stale.go" || name == "gcstacks-sleepers.go" || name == "gcstacks-blocked.go") {
-					t.Skip("boehm scans whole goroutine stacks with the tasks scheduler")
+					t.Skip("boehm scans whole goroutine stacks with the workers execution mode")
 				}
 				t.Parallel()
 				runTest(name, hostOptions, t, nil, nil)
@@ -230,18 +246,43 @@ func TestBuild(t *testing.T) {
 			runTest("cookiejar.go", hostOptions, t, nil, nil)
 		})
 
-		// scheduler.threads needs threadID, which exists only on Linux and Darwin.
+		if hostSpec, err := compileopts.LoadTarget(&hostOptions); err != nil {
+			t.Fatal("failed to load target spec:", err)
+		} else if (&compileopts.Config{Options: &hostOptions, Target: hostSpec}).ExecutionMode() == "workers" {
+			for _, procs := range []string{"1", "3"} {
+				t.Run("workers.go-GOMAXPROCS="+procs, func(t *testing.T) {
+					t.Parallel()
+					runTest("workers.go", hostOptions, t, nil, []string{"GOMAXPROCS=" + procs})
+				})
+			}
+			if runtime.GOOS == "linux" {
+				t.Run("lockosthread.go-GOMAXPROCS=1", func(t *testing.T) {
+					t.Parallel()
+					runTest("lockosthread.go", hostOptions, t, nil, []string{"GOMAXPROCS=1"})
+				})
+			}
+		}
+
+		if runtime.GOOS == "linux" && !testing.Short() {
+			t.Run("single", func(t *testing.T) {
+				t.Parallel()
+				options := compileopts.Options(hostOptions)
+				options.Cores = 1
+				runPlatTests(options, tests, t)
+			})
+		}
+
 		// scheduler.none does not link on Windows.
 		switch runtime.GOOS {
 		case "darwin", "linux":
-			t.Run("gcstacks-blocked.go-gc=boehm-scheduler=tasks", func(t *testing.T) {
+			t.Run("gcstacks-blocked.go-gc=boehm-cores=1", func(t *testing.T) {
 				t.Parallel()
 				options := hostOptions
 				options.GC = "boehm"
-				options.Scheduler = "tasks"
+				options.Cores = 1
 				runTest("gcstacks-blocked.go", options, t, nil, nil)
 			})
-			for _, scheduler := range []string{"threads", "none"} {
+			for _, scheduler := range []string{"unified", "none"} {
 				t.Run("finalizerinvariants.go-gc-conservative-scheduler-"+scheduler, func(t *testing.T) {
 					t.Parallel()
 					options := hostOptions
@@ -454,16 +495,25 @@ func TestBuild(t *testing.T) {
 	if !testing.Short() {
 		t.Run("EmulatedCortexM3", func(t *testing.T) {
 			t.Parallel()
-			runPlatTests(optionsFromTarget("cortex-m-qemu", sema), tests, t)
+			opts := optionsFromTarget("cortex-m-qemu", sema)
+			runPlatTests(opts, tests, t)
+			t.Run("sleep-overflow.go", func(t *testing.T) {
+				t.Parallel()
+				runTest("sleep-overflow.go", opts, t, nil, nil)
+			})
+			t.Run("gcstacks-exit.go", func(t *testing.T) {
+				t.Parallel()
+				runTest("gcstacks-exit.go", opts, t, nil, nil)
+			})
 		})
 
 		t.Run("EmulatedRISCV", func(t *testing.T) {
 			t.Parallel()
-			for _, scheduler := range []string{"cores", "tasks"} {
-				t.Run(scheduler, func(t *testing.T) {
+			for _, cores := range []int{1, 4} {
+				t.Run(fmt.Sprintf("cores=%d", cores), func(t *testing.T) {
 					t.Parallel()
 					opts := optionsFromTarget("riscv-qemu", sema)
-					opts.Scheduler = scheduler
+					opts.Cores = cores
 					runPlatTests(opts, tests, t)
 				})
 			}
@@ -579,6 +629,11 @@ func TestBuild(t *testing.T) {
 				t.Run(name, func(t *testing.T) {
 					t.Parallel()
 					runPlatTests(options, tests, t)
+				})
+				t.Run(name+"-unified", func(t *testing.T) {
+					options := compileopts.Options(options)
+					options.Scheduler = "unified"
+					runPlatTests(options, unifiedEmulatedTests, t)
 				})
 			}
 		}
@@ -736,9 +791,9 @@ func runGCStackSizeTests(t *testing.T, options compileopts.Options) {
 type platTest struct {
 	name string
 
-	// schedulers lists the schedulers that the program runs with.
-	// An empty list means the default scheduler of the target.
-	schedulers []string
+	// executionModes lists the execution modes that the program runs with.
+	// An empty list means the default execution mode of the target.
+	executionModes []string
 
 	// wasmTargets lists the WebAssembly targets that the program runs on.
 	// An empty list means all of them. The -target flag ignores this list.
@@ -757,10 +812,11 @@ func runPlatTests(options compileopts.Options, tests []platTest, t *testing.T) {
 		t.Fatal("failed to load target spec:", err)
 	}
 
-	scheduler := options.Scheduler
-	if scheduler == "" {
-		scheduler = spec.Scheduler
-	}
+	executionMode := (&compileopts.Config{Options: &options, Target: spec}).ExecutionMode()
+	defaultOptions := options
+	defaultOptions.Scheduler = ""
+	defaultOptions.Cores = 0
+	defaultExecutionMode := (&compileopts.Config{Options: &defaultOptions, Target: spec}).ExecutionMode()
 
 	// FIXME: this should really be:
 	// isWebAssembly := strings.HasPrefix(spec.Triple, "wasm")
@@ -774,11 +830,11 @@ func runPlatTests(options compileopts.Options, tests []platTest, t *testing.T) {
 
 	for _, test := range tests {
 		name := test.name
-		schedulers := test.schedulers
-		if len(schedulers) == 0 {
-			schedulers = []string{spec.Scheduler}
+		modes := test.executionModes
+		if len(modes) == 0 {
+			modes = []string{defaultExecutionMode}
 		}
-		if !slices.Contains(schedulers, scheduler) {
+		if !slices.Contains(modes, executionMode) {
 			continue
 		}
 		if isWebAssembly && *testTarget == "" && len(test.wasmTargets) != 0 && !slices.Contains(test.wasmTargets, options.Target) {
@@ -793,6 +849,10 @@ func runPlatTests(options compileopts.Options, tests []platTest, t *testing.T) {
 			if !isHost && options.Target != "wasip1" && options.Target != "riscv-qemu" {
 				continue
 			}
+		}
+		if name == "lockosthread.go" && spec.GOOS != "linux" {
+			// This test uses syscall.Gettid to identify threads.
+			continue
 		}
 		if name == "slicegrow.go" && (isBaremetal || spec.GC == "leaking") {
 			// These targets grow slices to the next power of two.

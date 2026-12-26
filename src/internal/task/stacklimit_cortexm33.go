@@ -1,4 +1,4 @@
-//go:build cortexm33 && (scheduler.tasks || scheduler.cores)
+//go:build cortexm33 && (exec.single || exec.multicore)
 
 package task
 

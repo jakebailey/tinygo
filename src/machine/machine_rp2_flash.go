@@ -60,7 +60,7 @@ func (f flashBlockDevice) ReadAt(p []byte, off int64) (n int, err error) {
 
 // WriteAt writes the given number of bytes to the block device.
 // This method assumes that the destination is already erased.
-// With scheduler=cores this must not be called from an interrupt handler or with
+// With -cores=2 this must not be called from an interrupt handler or with
 // interrupts disabled; the GC stop-the-world path has the same constraint (see #5610).
 func (f flashBlockDevice) WriteAt(p []byte, off int64) (n int, err error) {
 	if !flashInRange(off, int64(len(p)), f.Size()) {
@@ -116,7 +116,7 @@ func (f flashBlockDevice) EraseBlockSize() int64 {
 // transparently coalesce ranges of blocks into larger bundles if the chip
 // supports this. The start and len parameters are in block numbers, use
 // EraseBlockSize to map addresses to blocks.
-// With scheduler=cores this must not be called from an interrupt handler or with
+// With -cores=2 this must not be called from an interrupt handler or with
 // interrupts disabled; the GC stop-the-world path has the same constraint (see #5610).
 func (f flashBlockDevice) EraseBlocks(start, length int64) error {
 	if !flashInRange(start, length, f.Size()/f.EraseBlockSize()) {
