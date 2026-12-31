@@ -1,13 +1,19 @@
-//go:build scheduler.threads && (amd64 || arm64)
+//go:build exec.workers && (amd64 || arm64)
 
 package task
 
-import "device"
+import (
+	"device"
+	_ "unsafe"
+)
 
 const mutexSpinCount = 50
 
+//go:linkname numCPU runtime.NumCPU
+func numCPU() int
+
 func (m *Mutex) spinLock() bool {
-	if NumCPU() <= 1 {
+	if numCPU() <= 1 {
 		return false
 	}
 	for i := 0; i < mutexSpinCount; i++ {

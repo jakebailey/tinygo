@@ -12,7 +12,7 @@ import (
 // It uses validSchedulerOptions so new schedulers are included.
 func TestFinalizerRunnerSchedulerCoverage(t *testing.T) {
 	files := []string{
-		"gc_finalizer_sched.go",
+		"gc_finalizer_sched_single.go",
 		"gc_finalizer_sched_none.go",
 		"gc_finalizer_sched_other.go",
 	}
@@ -23,6 +23,10 @@ func TestFinalizerRunnerSchedulerCoverage(t *testing.T) {
 
 	for _, gc := range []string{"conservative", "precise", "boehm"} {
 		for _, sched := range validSchedulerOptions {
+			if sched == "unified" {
+				// Resolved to one of the other schedulers.
+				continue
+			}
 			tags := map[string]bool{
 				"gc." + gc:           true,
 				"scheduler." + sched: true,

@@ -96,7 +96,6 @@ jobs:
 
   stdlib-test-windows:
     # Pull requests skip the stdlib tests to save Windows runners.
-    if: github.event_name != 'pull_request'
     runs-on: windows-2022
     needs: build-windows
     strategy:

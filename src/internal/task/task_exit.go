@@ -1,4 +1,4 @@
-//go:build scheduler.tasks || scheduler.asyncify || scheduler.cores
+//go:build exec.single || exec.multicore || exec.workers
 
 package task
 
@@ -44,6 +44,7 @@ func exit(goexit bool, next *Task) {
 		synctestTaskWake(next)
 	}
 	exitSynctest(t)
+	exitWorker(t)
 	remaining := liveTasks.Add(^uint32(0))
 	if t == mainTask {
 		if goexit {

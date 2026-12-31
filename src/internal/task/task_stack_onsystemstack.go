@@ -1,4 +1,4 @@
-//go:build (scheduler.tasks || scheduler.cores) && !tinygo.riscv
+//go:build (exec.single || exec.multicore || exec.workers) && !stack.asyncify && !tinygo.riscv
 
 package task
 

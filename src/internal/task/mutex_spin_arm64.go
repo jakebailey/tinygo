@@ -1,4 +1,4 @@
-//go:build scheduler.threads
+//go:build exec.workers
 
 package task
 

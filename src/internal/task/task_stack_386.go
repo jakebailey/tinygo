@@ -1,4 +1,4 @@
-//go:build scheduler.tasks && 386
+//go:build (exec.single || exec.workers) && 386
 
 package task
 

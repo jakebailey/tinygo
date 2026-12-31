@@ -30,9 +30,7 @@ static uintptr_t cpuprof_period_ns;
 // The SIGPROF action from before profiling started.
 static struct sigaction cpuprof_old_action;
 
-// Returns the highest address of the current goroutine's stack, or 0 on a
-// thread without a task. Defined in src/internal/task/task_threads.go.
-uintptr_t tinygo_task_stack_top(void);
+int tinygo_cpuprof_stack_bounds(uintptr_t sp, uintptr_t *lo, uintptr_t *hi);
 
 // The timer of each thread, while profiling.
 #define CPUPROF_MAX_TIMERS 4096
@@ -66,8 +64,11 @@ static void cpuprof_handler(int sig, siginfo_t *info, void *context) {
 #endif
 
     // Only follow frame records between the stack pointer and the stack top.
+    uintptr_t lo = sp;
+    uintptr_t hi = 0;
+    tinygo_cpuprof_stack_bounds(sp, &lo, &hi);
     uintptr_t pcs[CPUPROF_MAX_DEPTH];
-    uintptr_t n = cpuprof_walk(pc, fp, sp, tinygo_task_stack_top(), pcs);
+    uintptr_t n = cpuprof_walk(pc, fp, lo, hi, pcs);
     cpuprof_add(pcs, n, cpuprof_period_ns);
     cpuprof_leave();
 }

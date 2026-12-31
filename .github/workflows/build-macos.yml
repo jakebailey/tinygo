@@ -67,7 +67,6 @@ jobs:
     # tarball. It restores the LLVM cache and runs at the same time as
     # build-macos. Only build-macos saves that cache.
     name: test-macos
-    if: github.repository == 'tinygo-org/tinygo'
     runs-on: macos-15
     steps:
       - name: Install Dependencies
@@ -94,7 +93,6 @@ jobs:
   stdlib-test-macos:
     # Test the standard library, compiled and run on the host itself.
     name: stdlib-test-macos
-    if: github.repository == 'tinygo-org/tinygo'
     needs: build-macos
     runs-on: macos-15
     steps:
